@@ -1,0 +1,50 @@
+/* ---------- the Kamera client: only the canvas and the "show" layers stay on the recording ---------- */
+body.obsd-camera #ui-left,
+body.obsd-camera #ui-right,
+body.obsd-camera #sidebar,
+body.obsd-camera #scene-controls,
+body.obsd-camera #navigation,
+body.obsd-camera #scene-navigation,
+body.obsd-camera #players,
+body.obsd-camera #hotbar,
+body.obsd-camera #notifications,
+body.obsd-camera #fps,
+body.obsd-camera #pause,
+body.obsd-camera #camera-views,
+body.obsd-camera #tooltip,
+body.obsd-camera #context-menu,
+body.obsd-camera .application:has(> .window-header),
+body.obsd-camera .app.window-app,
+/* invincible-plus-ultra panels that are tools, not show (decisions.md D?5: the combat banner, initiative bar, turn message, splash stay) */
+body.obsd-camera #invincible-party,
+body.obsd-camera #invincible-challenges,
+body.obsd-camera #invincible-tactics-dock,
+body.obsd-camera #invincible-tactics-desk,
+body.obsd-camera #invincible-turn-tray,
+body.obsd-camera #ipl-session-toast,
+body.obsd-camera #ipl-table-log,
+body.obsd-camera #ips-panel,
+body.obsd-camera #ipu-stats,
+body.obsd-camera #ipb-picker {
+  display: none !important;
+}
+/* no cursor on the recording (Browser Source shows none anyway; a Chrome window would) */
+body.obsd-camera, body.obsd-camera #board { cursor: none !important; }
+
+/* ---------- the GM panel ---------- */
+.obsd-panel .obsd-body { display: flex; flex-direction: column; gap: 6px; padding: 6px 2px; font-size: var(--font-size-13, 13px); }
+.obsd-panel .obsd-row { display: flex; align-items: center; gap: 6px; min-height: 22px; }
+.obsd-panel .obsd-row > label { flex: 0 0 64px; opacity: 0.75; }
+.obsd-panel .obsd-row select { flex: 1; }
+.obsd-panel .obsd-row button { flex: 0 0 auto; width: auto; }
+.obsd-panel .obsd-dot { width: 10px; height: 10px; border-radius: 50%; background: #777; flex: 0 0 10px; }
+.obsd-panel .obsd-dot.on { background: #3bb54a; }
+.obsd-panel .obsd-dot.off { background: #8a8a8a; }
+.obsd-panel .obsd-rec.live .obsd-dot { background: #e0302a; animation: obsd-blink 1.2s steps(2, start) infinite; }
+.obsd-panel .obsd-rec.paused .obsd-dot { background: #e0a32a; }
+.obsd-panel .obsd-rec .obsd-time { font-variant-numeric: tabular-nums; }
+.obsd-panel .obsd-rec .obsd-ch { margin-left: auto; opacity: 0.75; }
+.obsd-panel .obsd-last, .obsd-panel .obsd-saved { opacity: 0.75; font-size: 0.92em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; }
+.obsd-panel .obsd-buttons { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+.obsd-panel .obsd-buttons button { font-size: 0.9em; padding: 2px 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@keyframes obsd-blink { to { visibility: hidden; } }

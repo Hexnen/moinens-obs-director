@@ -1,0 +1,5 @@
+dev/videos/
+*.webm
+*.mp4
+node_modules/
+dev/out/

@@ -1,0 +1,21 @@
+{
+  "id": "moinens-obs-director",
+  "title": "Moinen's OBS Director",
+  "description": "Nagrywanie gry przez OBS z osobnego klienta \"Kamera\" (gracz): ukryty interfejs, planer ujęć, który sam śledzi akcję w walce i poza nią, sterowanie OBS (window.obsstudio / obs-websocket v5) poleceniami MG, rozdziały i dziennik zdarzeń JSON.",
+  "version": "0.1.0",
+  "compatibility": { "minimum": "13", "verified": "14" },
+  "authors": [{ "name": "Moinen" }],
+  "esmodules": ["scripts/module.mjs"],
+  "styles": ["styles/module.css"],
+  "languages": [
+    { "lang": "pl", "name": "Polski", "path": "lang/pl.json" },
+    { "lang": "en", "name": "English", "path": "lang/en.json" }
+  ],
+  "socket": true,
+  "relationships": {
+    "recommends": [
+      { "id": "moinen-maps", "type": "module", "reason": "Reżyser ujęć gra na kliencie Kamera; planer ustępuje jego ujęciom." },
+      { "id": "moinens-technical-break", "type": "module", "reason": "Pauza nagrania na czas przerwy technicznej." }
+    ]
+  }
+}
