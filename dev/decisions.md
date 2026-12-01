@@ -67,4 +67,4 @@ Wynik tematu: `waga_rodzaju × waga_zdarzenia × spadek(wiek) × widoczność ×
 **Do decyzji właściciela (z 0.2.0):**
 1. ~~Automatyczne nagrywanie domyślnie wyłączone - czy włączyć „Gracze przy stole”?~~ **[WŁAŚCICIEL 2026-12-01] MG włącza przyciskiem**: domyślnie wyłączone zostaje.
 2. **[WŁAŚCICIEL 2026-12-01] zgoda: Kamera bez blokady (gracze zablokowani jak dotąd).** Technical-break: Kamera nie jest blokowana, gdy nagranie pauzuje na przerwę - zgoda? (alternatywa: blokada jak u gracza, przeładowanie Kamery na końcu przerwy, jak w 0.1.0).
-3. Wagi i progi (powtórki: 3 s / 20 s; rozdział „Cios” co 20 s; najazd +6 %; pochylenie ku następnemu 25 % po 9 s) - tymczasowe.
+3. **[WŁAŚCICIEL 2026-12-01] zostają do pierwszego prawdziwego nagrania, potem strojenie wg uwag.** Wagi i progi (powtórki: 3 s / 20 s; rozdział „Cios” co 20 s; najazd +6 %; pochylenie ku następnemu 25 % po 9 s) - tymczasowe.
