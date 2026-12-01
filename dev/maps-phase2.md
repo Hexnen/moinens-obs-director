@@ -1,5 +1,7 @@
 # moinen-maps, faza 2 dla OBS-reżysera: specyfikacja zmian (do wykonania przez agenta maps)
 
+**Aktualizacja 2026-12-01 (agent maps): §1-§5 zrobione w moinen-maps (niezacommitowane, na 8cc5879): tryb `camera`, Kamera poza wyborem lidera, `api.director.baseView`, `follow` auto = `"action"` na Kamerze, `capabilities`; testy `dev/director-camera.test.mjs`, na żywo harness `obsd` O2.**
+
 Stan: 2026-12-01. **Nic z tego nie jest jeszcze zrobione w moinen-maps** (moduł jest w trakcie migracji na bibliotekę synchronizacji; ten plik to zlecenie na później).
 OBS-reżyser (0.2.0) już woła te API, **gdy są**, i bez nich działa jak w 0.1.0 (patrz §6). Numery linii z `moinen-maps` @ edefd72 (0.7.12), `scripts/director/`.
 
