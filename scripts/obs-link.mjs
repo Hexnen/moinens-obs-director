@@ -14,6 +14,8 @@ const STUDIO_EVENTS = {
   obsRecordingStarted: { active: true, paused: false }, obsRecordingStopped: { active: false, paused: false },
   obsRecordingPaused: { paused: true }, obsRecordingUnpaused: { paused: false }
 };
+/** obsstudio control levels (obs-browser README): 2 read scenes, 3 save the replay buffer, 4 start/stop it and switch scenes. */
+export const LEVEL_SCENES_READ = 2, LEVEL_REPLAY_SAVE = 3, LEVEL_CONTROL = 4;
 
 export class ObsLink {
   constructor({ win = globalThis.window, mode = "auto", url = "ws://127.0.0.1:4455", password = "", WebSocketImpl = globalThis.WebSocket, subtle = globalThis.crypto?.subtle,
@@ -23,6 +25,7 @@ export class ObsLink {
     this.studio = { present: false, level: null, version: null };
     this.rec = { active: false, paused: false, path: null, changedAt: null };
     this.scene = null;
+    this.replay = { active: false, last: null, savedAt: null };
     this.ws = null; this.wsTry = 0; this.wsTimer = 0; this.closed = false;
     this.#password = password ?? "";
     this.listeners = [];
@@ -49,8 +52,12 @@ export class ObsLink {
       }
       const sc = (e) => { this.scene = e?.detail?.name ?? this.scene; this.#changed("scene"); };
       this.win.addEventListener?.("obsSceneChanged", sc); this.listeners.push(["obsSceneChanged", sc]);
+      const rb = { obsReplaybufferStarted: () => { this.replay.active = true; }, obsReplaybufferStopped: () => { this.replay.active = false; },
+        obsReplaybufferSaved: () => { this.replay.savedAt = Date.now(); } };
+      for (const [ev, f] of Object.entries(rb)) { const fn = () => { f(); this.#changed("replay"); }; this.win.addEventListener?.(ev, fn); this.listeners.push([ev, fn]); }
       const st = await this.#studioCall("getStatus", 1500);
-      if (st && typeof st === "object") { this.rec.active = !!st.recording; this.rec.paused = !!st.recordingPaused || !!st.paused; }
+      if (st && typeof st === "object") { this.rec.active = !!st.recording; this.rec.paused = !!st.recordingPaused || !!st.paused; this.replay.active = !!st.replaybuffer; }
+      if ((this.studio.level ?? 0) >= LEVEL_SCENES_READ) { const cs = await this.#studioCall("getCurrentScene", 1500); if (cs?.name) this.scene = cs.name; }
     }
     if (this.useWs && this.url) await this.#connectWs();
     this.#changed("init");
@@ -78,6 +85,7 @@ export class ObsLink {
       this.wsTry = 0;
       try { const r = await ws.request("GetRecordStatus"); this.rec.active = !!r.outputActive; this.rec.paused = !!r.outputPaused; } catch { /* old OBS */ }
       try { const r = await ws.request("GetCurrentProgramScene"); this.scene = r.sceneName ?? r.currentProgramSceneName ?? this.scene; } catch { /* */ }
+      try { const r = await ws.request("GetReplayBufferStatus"); this.replay.active = !!r.outputActive; } catch { /* no replay buffer configured */ }
       this.#changed("ws");
       return true;
     } catch (e) {
@@ -109,6 +117,8 @@ export class ObsLink {
       this.rec.changedAt = Date.now(); this.#changed("rec");
     } else if (type === "RecordFileChanged") { this.rec.path = d.newOutputPath ?? this.rec.path; this.#changed("rec"); }
     else if (type === "CurrentProgramSceneChanged") { this.scene = d.sceneName ?? this.scene; this.#changed("scene"); }
+    else if (type === "ReplayBufferStateChanged") { this.replay.active = !!d.outputActive; this.#changed("replay"); }
+    else if (type === "ReplayBufferSaved") { this.replay.last = d.savedReplayPath ?? this.replay.last; this.replay.savedAt = Date.now(); this.#changed("replay"); }
     else if (type === "ExitStarted") { this.#changed("exit"); }
   }
 
@@ -138,6 +148,36 @@ export class ObsLink {
     if (this.wsReady) { try { await this.ws.request("SetCurrentProgramScene", { sceneName: name }); return { ok: true, via: "websocket" }; } catch (e) { return { ok: false, via: "websocket", why: e.message }; } }
     return { ok: false, via: null, why: "noObs" };
   }
+  /** The replay buffer: start it (if OBS has one configured) / save it now. { ok, via, why? }; why "replayOff" = the buffer is not running. */
+  async startReplay() {
+    if (this.replay.active) return { ok: true, via: null, already: true };
+    if (this.useStudio && (this.studio.level ?? 0) >= LEVEL_CONTROL && typeof this.win.obsstudio.startReplayBuffer === "function") {
+      try { this.win.obsstudio.startReplayBuffer(); this.replay.active = true; return { ok: true, via: "obsstudio" }; } catch { /* websocket next */ }
+    }
+    if (this.wsReady) {
+      try { await this.ws.request("StartReplayBuffer"); this.replay.active = true; return { ok: true, via: "websocket" }; }
+      catch (e) { return { ok: false, via: "websocket", why: e.message, code: e.code }; }
+    }
+    return { ok: false, via: null, why: "noObs" };
+  }
+  async saveReplay() {
+    if (this.wsReady) {
+      try { await this.ws.request("SaveReplayBuffer"); return { ok: true, via: "websocket" }; }
+      catch (e) { if (!this.replay.active || /not active/i.test(e.message)) return { ok: false, via: "websocket", why: "replayOff", code: e.code }; return { ok: false, via: "websocket", why: e.message, code: e.code }; }
+    }
+    if (this.useStudio && (this.studio.level ?? 0) >= LEVEL_REPLAY_SAVE && typeof this.win.obsstudio.saveReplayBuffer === "function") {
+      if (!this.replay.active) return { ok: false, via: "obsstudio", why: "replayOff" };
+      try { this.win.obsstudio.saveReplayBuffer(); return { ok: true, via: "obsstudio" }; } catch (e) { return { ok: false, via: "obsstudio", why: String(e?.message ?? e) }; }
+    }
+    return { ok: false, via: null, why: "noObs" };
+  }
+  /** OBS's scene names (for the GM's settings check), or null when OBS cannot tell. */
+  async sceneNames() {
+    if (this.wsReady) { try { const r = await this.ws.request("GetSceneList"); return (r.scenes ?? []).map((x) => x.sceneName).filter(Boolean).reverse(); } catch { /* */ } }
+    if (this.useStudio && (this.studio.level ?? 0) >= LEVEL_SCENES_READ) { const r = await this.#studioCall("getScenes", 1500); if (Array.isArray(r)) return r.map(String); }
+    return null;
+  }
+
   /** Re-read the recording state from OBS (after a reload of the Kamera page). */
   async refresh() {
     if (this.wsReady) { try { const r = await this.ws.request("GetRecordStatus"); this.rec.active = !!r.outputActive; this.rec.paused = !!r.outputPaused; } catch { /* */ } }
@@ -150,8 +190,10 @@ export class ObsLink {
       mode: this.mode, dry: this.dry,
       studio: { ...this.studio },
       ws: { state: this.ws?.state ?? "closed", error: this.ws?.error ?? null, version: this.ws?.version ?? null, url: this.url },
-      rec: { ...this.rec }, scene: this.scene,
-      can: { record: this.canRecordStudio || this.wsReady, chapter: this.wsReady }
+      rec: { ...this.rec }, scene: this.scene, replay: { ...this.replay },
+      can: { record: this.canRecordStudio || this.wsReady, chapter: this.wsReady,
+        scene: this.wsReady || (this.useStudio && (this.studio.level ?? 0) >= LEVEL_CONTROL),
+        replay: this.wsReady || (this.useStudio && (this.studio.level ?? 0) >= LEVEL_REPLAY_SAVE) }
     };
   }
   close() {

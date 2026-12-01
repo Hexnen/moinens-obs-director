@@ -22,12 +22,12 @@
 export const KIND_W = Object.freeze({
   kill: 1, spectacle: 0.95, hit: 0.9, destruction: 0.85, scene: 0.8, attack: 0.8, damage: 0.75, director: 0.7, miss: 0.6,
   turn: 0.6, vfx: 0.6, ping: 0.7, roll: 0.5, speak: 0.5, group: 0.45, skill: 0.45, letters: 0.4, chat: 0.35, move: 0.3,
-  near: 0.3, door: 0.3, note: 0.25, round: 0.5, combat: 0.8, custom: 0.5,
+  near: 0.3, door: 0.3, note: 0.25, round: 0.5, combat: 0.8, soundscape: 0.3, reveal: 0.6, custom: 0.5,
   turnBase: 1, party: 1, idle: 1          // (baselines: their constant `base` is the whole score)
 });
 /** Kinds whose shot gets the impact framing (a quicker, closer move allowed past the zoom step). */
 export const IMPACT = new Set(["kill", "hit", "destruction", "damage"]);
-const PAIR = new Set(["attack", "hit", "kill", "miss", "damage"]);
+const PAIR = new Set(["attack", "hit", "kill", "miss", "damage", "vfx"]);
 const FOLLOW = new Set(["move", "group"]);
 
 export const DEFAULTS = Object.freeze({
@@ -62,7 +62,18 @@ export const DEFAULTS = Object.freeze({
   followTau: 350,         // ms: smoothing of a followed subject's centre
   driftFrac: 0.06, driftMs: 9000,
   chapterAt: 0.85,        // kindWeight x weight >= this marks a chapter
-  maxSubjects: 64
+  maxSubjects: 64,
+  speakCombatK: 0.6,      // a speaker in a fight counts less (the fight is the show; research 4.3: the speaker shot is for outside combat)
+  speakerPan: 1.4,        // the speaker shot pans this much slower (a calm re-centring) ...
+  speakerMinMs: 900,      // ... and never quicker than this
+  killPush: 0.06,         // the slow push-in on a kill (4.3: +6 %) ...
+  killPushAfter: 900,     // ... starting this long after the impact framing ...
+  killPushMs: 2500,       // ... and taking this long
+  fromMs: 2000,           // ms a move subject also frames where the walk started (4.6: start and destination in one frame)
+  leanAfter: 9000,        // ms into a quiet turn after which the frame leans toward the next combatant (4.6 pre-frame) ...
+  leanQuiet: 4000,        // ... when nothing happened for this long ...
+  leanK: 0.25,            // ... by this part of the way ...
+  leanSquares: 22         // ... and only when the next one is this close (squares)
 });
 
 /** Style presets (world setting "style"). */
@@ -105,7 +116,8 @@ export function frame(box, view, o, type = "focus", impact = false) {
   const c = centreOf(box);
   const bw = Math.max(minW, box.x1 - box.x0 + 2 * pad), bh = Math.max(minW * (view.h / view.w), box.y1 - box.y0 + 2 * pad);
   let s = clamp(Math.min(view.w / bw, view.h / bh), o.minScale, o.maxScale);
-  if (type === "wide" || type === "establish" || type === "drift") s = Math.min(s, view.scale * (1 + o.zoomStep));   // never zoom in for a wide shot
+  if (type === "speaker") s = view.scale;                                                                             // a calm re-centring, no zoom
+  else if (type === "wide" || type === "establish" || type === "drift") s = Math.min(s, view.scale * (1 + o.zoomStep));   // never zoom in for a wide shot
   else { const k = impact ? o.impactZoom : o.zoomStep; s = clamp(s, view.scale * (1 - k), view.scale * (1 + k)); }
   return clampView({ x: c.x, y: c.y, scale: clamp(s, o.minScale, o.maxScale) }, view, o.bounds);
 }
@@ -153,8 +165,12 @@ export class Planner {
     }
     for (const id of [...this.tokens.keys()]) if (!seen.has(id)) this.tokens.delete(id);
   }
-  /** The running combat: { turnToken, round } or null. */
-  setCombat(c) { this.combat = c && (c.turnToken || c.round) ? { turnToken: c.turnToken ?? null, round: c.round ?? 0 } : null; }
+  /** The running combat: { turnToken, nextToken?, round } or null. A new turn token restarts the turn's clock (the lean to the next one). */
+  setCombat(c, now = this.clock ?? 0) {
+    if (!(c && (c.turnToken || c.round))) { this.combat = null; return; }
+    const same = this.combat && this.combat.turnToken === (c.turnToken ?? null);
+    this.combat = { turnToken: c.turnToken ?? null, nextToken: c.nextToken ?? null, round: c.round ?? 0, turnSince: same ? this.combat.turnSince : now };
+  }
   /** Hold the camera (no planner moves) until `until` (ms) - Infinity until release(). */
   hold(until, why = "") { this.held = { until, why }; }
   release(now) { this.held = null; if (this.cur) this.cur.resumeAt = now; }
@@ -187,6 +203,7 @@ export class Planner {
    */
   note(sig, now) {
     if (!sig || typeof sig.kind !== "string") return null;
+    this.clock = now;
     const kind = KIND_W[sig.kind] !== undefined ? sig.kind : "custom";
     if (sig.vis === 0) return null;
     let tokens = Array.isArray(sig.tokens) ? sig.tokens.filter((id) => this.tokens.has(id)) : [];
@@ -226,7 +243,11 @@ export class Planner {
       this.subjects.set(key, s);
       if (this.subjects.size > this.o.maxSubjects) this.prune(now, true);
     }
-    if (kind === "move") this.noteNear(tokens, now);
+    if (kind === "move") {
+      // the walk's start stays in the frame for a moment (the camera shows where from and where to, not only the walker)
+      if (sig.from && isNum(sig.from.x) && isNum(sig.from.y)) s.from = { x: sig.from.x, y: sig.from.y, until: now + this.o.fromMs };
+      this.noteNear(tokens, now);
+    }
     return s;
   }
 
@@ -250,6 +271,7 @@ export class Planner {
     const toks = (s.tokens ?? []).map((id) => this.tokens.get(id)).filter((t) => t?.visible);
     const items = toks.slice();
     if (s.place) items.push({ x: s.place.x0, y: s.place.y0 }, { x: s.place.x1, y: s.place.y1 });
+    if (s.from && toks.length && (this.clock ?? 0) < s.from.until) items.push({ x: s.from.x, y: s.from.y });
     return boxOf(items);
   }
   centreOf(s) { const b = this.boxOf(s); return b ? centreOf(b) : null; }
@@ -258,7 +280,17 @@ export class Planner {
   baselines(now) {
     const out = [];
     const ct = this.combat?.turnToken ? this.tokens.get(this.combat.turnToken) : null;
-    if (ct?.visible) out.push({ key: `turn:${ct.id}`, kind: "turnBase", baseline: true, base: this.o.baseCombat, tokens: [ct.id], t: now, n: 1, weight: 1 });
+    if (ct?.visible) {
+      const b = { key: `turn:${ct.id}`, kind: "turnBase", baseline: true, base: this.o.baseCombat, tokens: [ct.id], t: now, n: 1, weight: 1 };
+      // late in a quiet turn the frame leans a little toward the next combatant (pre-frame); the active one stays in the frame
+      const nx = this.combat.nextToken ? this.tokens.get(this.combat.nextToken) : null;
+      if (nx?.visible && nx.id !== ct.id && now - (this.combat.turnSince ?? now) > this.o.leanAfter && now - (this.lastActivity ?? now) > this.o.leanQuiet
+        && Math.hypot(nx.x - ct.x, nx.y - ct.y) <= this.o.leanSquares * this.o.grid) {
+        const px = ct.x + (nx.x - ct.x) * this.o.leanK, py = ct.y + (nx.y - ct.y) * this.o.leanK;
+        b.place = { x0: px, y0: py, x1: px, y1: py }; b.lean = nx.id;
+      }
+      out.push(b);
+    }
     let party = [...this.tokens.values()].filter((t) => t.party && t.visible).map((t) => t.id);
     if (!party.length) party = [...this.tokens.values()].filter((t) => t.visible).map((t) => t.id);
     const quiet = now - (this.lastActivity ?? now) > this.o.silence;
@@ -276,7 +308,8 @@ export class Planner {
     const ended = this.shown.get(s.key);
     const nov = this.cur?.key !== s.key && ended !== undefined && now - ended < this.o.cooldown ? this.o.noveltyK : 1;
     const rep = 1 + Math.min(0.3, 0.1 * (s.n - 1));
-    return (KIND_W[s.kind] ?? 0.5) * s.weight * dec * vis * nov * rep;
+    const ctx = s.kind === "speak" && this.combat ? this.o.speakCombatK : 1;
+    return (KIND_W[s.kind] ?? 0.5) * s.weight * dec * vis * nov * rep * ctx;
   }
   score(s, now, view) {
     let v = this.raw(s, now);
@@ -312,6 +345,7 @@ export class Planner {
     if (s.kind === "idle") return "drift";
     if (s.kind === "party") return "wide";
     if (s.kind === "scene") return "establish";
+    if (s.kind === "speak") return "speaker";
     if (PAIR.has(s.kind) && (s.tokens?.length ?? 0) >= 2) return "pair";
     if (IMPACT.has(s.kind)) return "impact";
     if (FOLLOW.has(s.kind) || s.kind === "turnBase") return "follow";
@@ -323,6 +357,7 @@ export class Planner {
    * { shot, move: { x, y, scale, ms, cut } | null, changed, chapter: bool, why }.
    */
   tick(now, view) {
+    this.clock = now;
     this.lastActivity ??= now;              // (silence counts from the planner's start)
     if (this.isHeld(now)) return { shot: this.cur, move: null, changed: false, held: true, why: this.held.why };
     if (this.held && now >= this.held.until) this.release(now);
@@ -353,8 +388,10 @@ export class Planner {
     let move = null;
     const scaleOk = Math.abs(tgt.scale / view.scale - 1) < 0.05;
     if (!(type !== "establish" && inDeadZone(view, tgt, this.o.deadZone) && scaleOk)) {
-      const ms = panMs(view, tgt, this.o);
-      move = { ...tgt, ms: IMPACT.has(s.kind) && ms ? Math.min(ms, 900) : ms, cut: ms === 0 };
+      let ms = panMs(view, tgt, this.o);
+      if (ms && IMPACT.has(s.kind)) ms = Math.min(ms, 900);
+      if (ms && type === "speaker") ms = Math.max(this.o.speakerMinMs, Math.round(ms * this.o.speakerPan));
+      move = { ...tgt, ms, cut: ms === 0 };
     }
     return { shot: this.cur, move, changed: true, chapter: strength >= this.o.chapterAt, why };
   }
@@ -364,9 +401,16 @@ export class Planner {
     if (!box) return { shot: this.cur, move: null, changed: false, why: "nobox" };
     if (s.t > this.cur.lastAct) { this.cur.lastAct = s.t; this.cur.staticSince = now; }
     const type = this.cur.type;
+    // a kill: once the impact framing has landed, one slow push-in (+killPush), then it holds
+    if (this.cur.kind === "kill" && type === "impact" && !this.cur.pushed && now - this.cur.since >= this.o.killPushAfter) {
+      this.cur.pushed = true; this.cur.staticSince = now;
+      const t = clampView({ x: view.x, y: view.y, scale: Math.min(this.o.maxScale, view.scale * (1 + this.o.killPush)) }, view, this.o.bounds);
+      return { shot: this.cur, move: { ...t, ms: this.o.killPushMs, cut: false, push: true }, changed: false, why: "push" };
+    }
+    if (this.cur.pushed) return { shot: this.cur, move: null, changed: false, why: "hold" };
     let tgt = frame(box, view, this.o, type, false);
     // a followed / pair / wide subject that moved: smooth its centre, re-frame once it leaves the dead zone
-    if (type === "follow" || type === "pair" || type === "wide" || type === "focus" || type === "impact") {
+    if (type === "follow" || type === "pair" || type === "wide" || type === "focus" || type === "impact" || type === "speaker") {
       if (this.smooth) {
         const a = 1 - Math.exp(-Math.max(0, now - this.smooth.at) / this.o.followTau);
         this.smooth = { x: this.smooth.x + (tgt.x - this.smooth.x) * a, y: this.smooth.y + (tgt.y - this.smooth.y) * a, at: now };
@@ -378,10 +422,23 @@ export class Planner {
         return { shot: this.cur, move: null, changed: false, why: "deadzone" };
       }
       const ms = panMs(view, tgt, this.o);
-      return { shot: this.cur, move: { ...tgt, ms: ms ? Math.max(ms, 600) : 0, cut: ms === 0 }, changed: false, why: "follow" };
+      return { shot: this.cur, move: { ...tgt, ms: ms ? Math.max(ms, type === "speaker" ? this.o.speakerMinMs : 600) : 0, cut: ms === 0 }, changed: false, why: "follow" };
     }
     if (type === "drift" || now - this.cur.staticSince > this.o.maxStatic) return this.drift(now, view, box);
     return { shot: this.cur, move: null, changed: false, why: "hold" };
+  }
+
+  /**
+   * Where the camera belongs now, for moinen-maps `api.director.baseView(fn)`: the director's take-over goes back HERE instead of a
+   * player's "home". The current shot's framing, or null (the director then keeps its own default).
+   */
+  baseTarget(view) {
+    if (!this.cur || !view) return null;
+    const s = this.subjects.get(this.cur.key) ?? this.baselines(this.clock ?? 0).find((b) => b.key === this.cur.key);
+    const box = s ? this.boxOf(s) : null;
+    if (!box) return null;
+    const t = frame(box, view, this.o, this.cur.type === "impact" ? "focus" : this.cur.type, false);
+    return { x: Math.round(t.x), y: Math.round(t.y), scale: +t.scale.toFixed(4) };
   }
 
   /** A slow drift (the idle shot, or a shot static for too long): a few % of the view across the subject, back and forth. */

@@ -14,7 +14,7 @@ export const SUBS = 1 | 2 | 4 | 64;
 const b64 = (buf) => {
   const bytes = new Uint8Array(buf);
   let s = ""; for (const b of bytes) s += String.fromCharCode(b);
-  return (globalThis.btoa ?? ((x) => Buffer.from(x, "binary").toString("base64")))(s);
+  return globalThis.btoa(s);          // (browsers and Node 16+ both have btoa)
 };
 async function sha256b64(text, subtle) { return b64(await subtle.digest("SHA-256", new TextEncoder().encode(text))); }
 /** obs-websocket auth: base64(sha256(base64(sha256(password + salt)) + challenge)). */

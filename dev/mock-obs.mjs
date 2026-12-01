@@ -4,8 +4,11 @@
  *   node dev/mock-obs.mjs [port=44555] [password]          run until Ctrl+C; prints every request it gets
  *   import { startMockObs } from "./mock-obs.mjs"; const m = await startMockObs({ port: 0, password: "x" }); ... await m.close();
  * Supports: Hello/Identify (with or without auth), StartRecord, StopRecord, PauseRecord, ResumeRecord, GetRecordStatus,
- * CreateRecordChapter (fails with 501-like code when `hybrid: false`), GetCurrentProgramScene, SetCurrentProgramScene,
- * and emits RecordStateChanged / CurrentProgramSceneChanged events to identified clients that subscribed to them.
+ * CreateRecordChapter (fails with 501-like code when `hybrid: false`), GetCurrentProgramScene, SetCurrentProgramScene (600 for a scene it
+ * does not have), GetSceneList, GetReplayBufferStatus, StartReplayBuffer, StopReplayBuffer, SaveReplayBuffer (501 when the buffer is off),
+ * GetLastReplayBufferReplay, and emits RecordStateChanged / CurrentProgramSceneChanged / ReplayBufferStateChanged / ReplayBufferSaved
+ * events to identified clients that subscribed to them.
+ * Options: { scenes: [names] (default Kamera, Walka, Przerwa, Spektakl, Odsłona), replay: true = the buffer runs from the start }.
  */
 import http from "node:http";
 import crypto from "node:crypto";
@@ -40,8 +43,10 @@ function decode(buf) {
   return { frames, rest: buf.subarray(o) };
 }
 
-export async function startMockObs({ port = 44555, host = "127.0.0.1", password = "", hybrid = true, version = "5.6.0", log = null } = {}) {
-  const state = { active: false, paused: false, scene: "Kamera", requests: [], chapters: [], clients: new Set(), file: 0 };
+export async function startMockObs({ port = 44555, host = "127.0.0.1", password = "", hybrid = true, version = "5.6.0", log = null,
+  scenes = ["Kamera", "Walka", "Przerwa", "Spektakl", "Odsłona"], replay = false } = {}) {
+  const state = { active: false, paused: false, scene: scenes[0] ?? "Kamera", scenes: [...scenes], sceneLog: [], replay: !!replay, replays: [],
+    requests: [], chapters: [], clients: new Set(), file: 0 };
   const server = http.createServer((req, res) => { res.writeHead(426); res.end("websocket only"); });
   server.on("upgrade", (req, sock) => {
     const key = req.headers["sec-websocket-key"];
@@ -106,7 +111,18 @@ export async function startMockObs({ port = 44555, host = "127.0.0.1", password 
         if (!hybrid) return bad(702, "The current recording output does not support chapter markers.");
         state.chapters.push(requestData.chapterName ?? ""); return ok();
       case "GetCurrentProgramScene": return ok({ sceneName: state.scene, currentProgramSceneName: state.scene });
-      case "SetCurrentProgramScene": state.scene = requestData.sceneName; ok(); return event("CurrentProgramSceneChanged", { sceneName: state.scene }, 4);
+      case "SetCurrentProgramScene":
+        if (!state.scenes.includes(requestData.sceneName)) return bad(600, `No source was found by the name of \`${requestData.sceneName}\`.`);
+        state.scene = requestData.sceneName; state.sceneLog.push(state.scene); ok(); return event("CurrentProgramSceneChanged", { sceneName: state.scene }, 4);
+      case "GetSceneList": return ok({ currentProgramSceneName: state.scene, scenes: state.scenes.map((n, i) => ({ sceneName: n, sceneIndex: state.scenes.length - 1 - i })).reverse() });
+      case "GetReplayBufferStatus": return ok({ outputActive: state.replay });
+      case "StartReplayBuffer": if (state.replay) return bad(500, "Replay buffer is already active."); state.replay = true; ok(); return event("ReplayBufferStateChanged", { outputActive: true, outputState: "OBS_WEBSOCKET_OUTPUT_STARTED" });
+      case "StopReplayBuffer": if (!state.replay) return bad(501, "Replay buffer is not active."); state.replay = false; ok(); return event("ReplayBufferStateChanged", { outputActive: false, outputState: "OBS_WEBSOCKET_OUTPUT_STOPPED" });
+      case "SaveReplayBuffer": {
+        if (!state.replay) return bad(501, "Replay buffer is not active.");
+        const path = `C:/mock/replay-${state.replays.length + 1}.mp4`; state.replays.push(path); ok(); return event("ReplayBufferSaved", { savedReplayPath: path });
+      }
+      case "GetLastReplayBufferReplay": return state.replays.length ? ok({ savedReplayPath: state.replays.at(-1) }) : bad(604, "No replay saved yet.");
       default: return bad(204, `Unknown request type ${t}`);
     }
   }
@@ -125,5 +141,5 @@ if (process.argv[1] && fileURLToPath(import.meta.url).replace(/\\/g, "/").toLowe
   const port = Number(process.argv[2] ?? 44555), password = process.argv[3] ?? "";
   const m = await startMockObs({ port, password, log: (s) => console.log(new Date().toISOString().slice(11, 23), s) });
   console.log(`mock obs-websocket on ${m.url} (auth ${password ? "on" : "off"})`);
-  process.on("SIGINT", async () => { console.log(JSON.stringify({ requests: m.state.requests.length, chapters: m.state.chapters })); await m.close(); process.exit(0); });
+  process.on("SIGINT", async () => { console.log(JSON.stringify({ requests: m.state.requests.length, chapters: m.state.chapters, scenes: m.state.sceneLog, replays: m.state.replays })); await m.close(); process.exit(0); });
 }

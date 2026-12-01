@@ -90,3 +90,43 @@ postawione na „The Warehouse” (widzenie tokenów włączone, ciemność 0,9,
    Kamery; Hot Pan nie włączać na czas nagrania (decisions.md).
 6. Test: Start w panelu MG -> OBS nagrywa; Rozdział; Pauza/Wznów; przerwa techniczna; Stop -> plik `.mp4` z rozdziałami i `obs-director-logs/*.events.json`.
 7. Zmierzyć w OBS (Statystyki): klatki pominięte przy renderowaniu/kodowaniu, przy jednej sesji walki z pokazem zniszczeń.
+
+## 5. Wyniki z OBS właściciela (2026-12-01)
+
+Zgoda właściciela na konfigurację OBS (z warunkiem kopii). Kopia całego `%APPDATA%\obs-studio`: `C:\Users\santa\Documents\obs-studio-backup-2026-12-01` (MD5 sprawdzone, nietknięta).
+Bez Foundry: nie łączono się z żadnym Foundry, strona testowa była lokalna. Hasło websocket nigdzie nie zapisane ani wypisane (skrypt testu czytał je z configu OBS tylko w pamięci).
+
+### 5.1 Co ustawiono
+
+- **OBS 32.0.1** (`C:\Program Files\obs-studio`), **obs-websocket 5.6.3** (rpc 1), **obs-browser 2.26.2**, CEF = **Chromium 127.0.6533.120** (z `navigator.userAgent` w Browser Source). [Z]
+- **Nowy profil „Foundry Kamera”** (`basic\profiles\Foundry Kamera\basic.ini`): tryb Simple; nagrywanie do `D:/NAGRANIA/Foundry Kamera tests` (nowy podfolder ścieżki z profilu RPG `D:/NAGRANIA`); format **Hybrid MP4** (`RecFormat2=hybrid_mp4`); koder jak w RPG: **NVENC HEVC** (`nvenc_hevc`, jakość „Small”, AAC 160); wideo **1920x1080 -> 1920x1080, 30 fps** (D?13); 48 kHz stereo. Bez `service.json` (klucz strumienia nie kopiowany).
+- **Nowa kolekcja scen „Foundry Kamera”** (`basic\scenes\Foundry_Kamera.json`): scena „Foundry Kamera” z jednym źródłem Browser „Foundry Kamera (Browser)”: URL `https://foundry.snieg.ovh/join`, 1920x1080, `webpage_control_level=5` (Full access), `reroute_audio=true` (Control audio via OBS), `shutdown=false`, `restart_when_active=false`, monitoring wyłączony. Kolekcja **nie ma** globalnych źródeł Desktop Audio / mikrofonu (dźwięk tylko z Kamery; zgodnie z §2.6 research: bez podwójnej muzyki).
+- **Serwer WebSocket włączony**: `plugin_config\obs-websocket\config.json` `server_enabled=true`, port 4455, uwierzytelnianie włączone, **istniejące hasło zachowane** (16 znaków). To ustawienie globalne OBS (działa w każdym profilu). Uwaga: OBS 32 czyta ustawienia websocket z tego `config.json`; stara sekcja `[OBSWebSocket]` w `user.ini` (z `ServerEnabled=false`) jest nieużywana i została bez zmian - serwer i tak wstał.
+- Profile „Gry”, „RPG” i kolekcje „RPG”, „Stream gier”, „Bez tytułu”: **bajt w bajt jak w kopii** (MD5). `global.ini` i `user.ini` też identyczne z kopią po teście (ostatnio używane: profil RPG, kolekcja RPG; OBS przy zamknięciu przepisał `user.ini` - klucze `[Basic]` i `DockState` przywrócone z kopii).
+
+### 5.2 Wyniki sprawdzeń (punkty §4)
+
+OBS uruchomiony z `--profile "Foundry Kamera" --collection "Foundry Kamera" --disable-updater`, zamknięty normalnie (zamknięcie okna, czysty `.sentinel`). Skrypt testu: moduł `scripts/obs-ws.mjs` (ten sam klient co w Kamerze) w Node 22.
+
+| Sprawdzenie | Wynik |
+|---|---|
+| Websocket na `127.0.0.1:4455` z hasłem | **[Z] działa.** `Identified`, `GetVersion`: OBS 32.0.1, websocket 5.6.3, `CreateRecordChapter` dostępne. Bez hasła i ze złym hasłem: odmowa (`auth`). |
+| Ustawienia wczytane z plików | **[Z]** `GetInputSettings`, `GetVideoSettings` (1920x1080 @ 30), `GetRecordDirectory`, `GetProfileParameter` (`hybrid_mp4`, `nvenc_hevc`) zgodne z §5.1. |
+| §4.3 `window.obsstudio` i `getControlLevel()` | **[Z]** w Browser Source: `typeof window.obsstudio = "object"`, `pluginVersion 2.26.2`, **`getControlLevel()` = 5**; `getStatus()` zwraca `{recording, recordingPaused, replaybuffer, streaming, virtualcam}` (pole `recordingPaused` - tak, jak czyta `obs-link.mjs`); są `startRecording/stopRecording/pauseRecording/unpauseRecording`, `setCurrentScene`. |
+| §4.2 Strona w Browser Source otwiera `ws://127.0.0.1:4455` | **[Z] dla strony z `http://127.0.0.1`:** połączenie otwarte, przyszedł `Hello` (op 0, 5.6.3, wymagane uwierzytelnienie), bez żadnego okna. **[N] dla `https://foundry.snieg.ovh`** (nie dało się wstawić strony testowej na zdalny host bez Foundry). Wniosek pośredni: CEF tu to Chromium 127, a LNA dla WebSocketów weszło w Chrome 147; `navigator.permissions.query({name:"loopback-network"})` i `"local-network-access"` rzucają TypeError (nazwy nieznane), więc LNA w tym CEF nie istnieje. Pytanie wraca przy aktualizacji do OBS 33 (CEF 150). |
+| §4.4 Rozdziały Hybrid MP4 | **[Z]** nagranie 10 s przez websocket (`StartRecord`, 2 x `CreateRecordChapter`, `StopRecord`): plik `D:/NAGRANIA/Foundry Kamera tests/2026-12-01 01-00-43.mp4` (257 kB, 10,4 s, HEVC 1920x1080 30 fps, AAC, ścieżka „OBS Chapter Handler”). `ffmpeg -i` (ffmpeg 7.1; **ffprobe brak** na tym PC) pokazuje rozdziały: „Początek” 0-2,4 s (OBS dodaje go sam przy pierwszym rozdziale), „Test rozdział 1” 2,4-6,4 s, „Test chapter 2” 6,4-10,4 s. Polskie znaki zachowane. Klatka z 5 s pokazuje stronę testową. Odtwarzacz (VLC itp.) nie sprawdzony. |
+| Zdarzenia | **[Z]** `RecordStateChanged`: STARTING, STARTED (z `outputPath`), STOPPING, STOPPED (z `outputPath`) - `obs-link.mjs` reaguje na STARTED/STOPPED, STARTING/STOPPING pomija. |
+| Statystyki przy teście | **[Z]** 30 fps, 0 klatek pominiętych przy renderowaniu i kodowaniu, OBS ~198 MB RAM (tylko strona testowa, bez Foundry - nic nie mówi o §4.1). |
+
+### 5.3 Nadal niesprawdzone
+
+1. §4.1 wydajność Kamery (Foundry) w CEF z nagrywaniem NVENC - wymaga Foundry i użytkownika Kamera.
+2. §4.2 dla prawdziwej strony `https://foundry.snieg.ovh` (mixed content `https -> ws://127.0.0.1` i LNA w CEF 127) - bardzo prawdopodobne, że działa (patrz wyżej), ale niezmierzone.
+3. §4.5 logowanie Kamery przez „Interact” i zapamiętanie sesji.
+4. §4.6 dźwięk gry przez „Control audio via OBS” (na teście cisza).
+5. Rozdziały w odtwarzaczu (tylko ffmpeg).
+
+### 5.4 Jak cofnąć
+
+- Usunąć tylko nowe rzeczy: profil „Foundry Kamera” i kolekcję „Foundry Kamera” (w OBS: Profil / Kolekcja scen -> Usuń, albo przy zamkniętym OBS skasować `basic\profiles\Foundry Kamera\` i `basic\scenes\Foundry_Kamera.json(.bak)`); wyłączyć serwer w Narzędzia -> Ustawienia serwera WebSocket (albo `server_enabled=false` w `plugin_config\obs-websocket\config.json`). Folder `D:\NAGRANIA\Foundry Kamera tests` z jednym plikiem testowym można usunąć.
+- Albo całość: przy zamkniętym OBS przywrócić `%APPDATA%\obs-studio` z kopii `C:\Users\santa\Documents\obs-studio-backup-2026-12-01`.

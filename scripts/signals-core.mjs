@@ -31,9 +31,13 @@ export function mapTactics(ev, resolve = (id) => id) {
     case "outcome": {
       const kill = !!(ev.kill || ev.killed || ev.dead || ev.broken || ev.out);
       const miss = ev.hit === false || ev.miss === true || ev.result === "miss";
-      return { sig: S(kill ? "kill" : miss ? "miss" : "hit", 1), chapter: null };
+      return { sig: S(kill ? "kill" : miss ? "miss" : "hit", 1), chapter: null, big: kill };
     }
     case "damage": return { sig: S(ev.dead || ev.killed || ev.broken ? "kill" : "damage", 1), chapter: null };
+    // "broken" = the target reached 0 Health (taken out); the GM setting Health to 0 says the same; a critical injury is a big hit
+    case "broken": return { sig: S("kill", 1), chapter: null, big: true };
+    case "healthSet": return ev.out === "broken" ? { sig: S("kill", 1), chapter: null, big: true } : { sig: null, chapter: null };
+    case "crit": return { sig: S("hit", 1), chapter: null, big: true };
     case "move": return { sig: S("move", 0.9), chapter: null };
     case "blast": case "hazard": case "area": case "fireSpread": return { sig: S("destruction", 0.8), chapter: null };
     case "challenge": case "chase": return { sig: S("custom", 0.7), chapter: null };
@@ -46,6 +50,41 @@ export function chatKind({ rolls = 0, ic = false, skill = false } = {}) {
   if (rolls > 0) return { kind: skill ? "skill" : "roll", weight: 0.9 };
   if (ic) return { kind: "speak", weight: 0.9 };
   return { kind: "chat", weight: 0.7 };
+}
+
+/**
+ * tabletop-audio-soundpads: a soundscape that starts playing. `sounds` = the `changes.sounds` of an updatePlaylist (each { _id, playing? }),
+ * `get(id)` -> the PlaylistSound ({ name, flags }) or null. Returns the names of soundscapes switched ON in this change (Stop All, a
+ * stop, a volume / position save never count: only `playing: true` of a sound flagged type "soundscape").
+ */
+export const PADS = "tabletop-audio-soundpads";
+export function soundscapeStarts(sounds, get) {
+  const out = [];
+  for (const ch of Array.isArray(sounds) ? sounds : []) {
+    if (ch?.playing !== true || typeof ch._id !== "string") continue;
+    const snd = get(ch._id);
+    if (snd?.flags?.[PADS]?.type === "soundscape") out.push(String(snd.name ?? "").trim() || "?");
+  }
+  return out;
+}
+
+/** talking-heads `.voice` payload (an array of stage entry ids, or older shapes) -> stage entries, via `entries` (id -> entry). */
+export function voiceEntries(v, entries = {}) {
+  const list = Array.isArray(v) ? v : Array.isArray(v?.speakers) ? v.speakers : [];
+  return list.map((x) => (typeof x === "string" ? entries?.[x] ?? null : x && typeof x === "object" ? x : null)).filter(Boolean);
+}
+
+/** pixel-vfx "an effect plays" (moinenPixelVfx.play) -> a planner signal or null. Ongoing replays (canvasReady / late join) are no event. */
+export function mapPixelVfx(info) {
+  if (!info || info.resume) return null;
+  const tokens = [info.from, info.to].filter((x, i, a) => typeof x === "string" && x && a.indexOf(x) === i);
+  const p = info.toPoint ?? info.fromPoint ?? null;
+  if (!tokens.length && !p) return null;
+  const lvl = String(info.level ?? "").toLowerCase();
+  const big = /3|master|ultimate|apex|max/.test(lvl);
+  const weight = info.ongoing ? 0.5 : Math.min(1, (big ? 0.95 : 0.8) + (Number(info.ms) > 3000 ? 0.05 : 0));
+  return { kind: "vfx", tokens: tokens.length ? tokens : undefined, x: p?.x, y: p?.y, weight, key: `vfx:${info.key ?? `${tokens.join(",")}:${info.preset}`}`,
+    caption: info.power ?? "" };
 }
 
 /** "Scene.S.Token.T" -> { scene, token }; "Actor.A" -> { actor }. */

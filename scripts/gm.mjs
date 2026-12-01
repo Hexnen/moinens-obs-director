@@ -50,12 +50,48 @@ export async function setupCamera(userId = null) {
   if (!u) u = await User.create({ name: "Kamera", role: CONST.USER_ROLES.PLAYER });
   if (u.isGM) { ui.notifications?.error(T("Err.cameraGm")); return null; }
   await u.setFlag(MODULE_ID, "camera", true);
+  // one Kamera: an earlier one stops being the camera (other modules read the flag)
+  for (const o of game.users.filter((x) => x.id !== u.id && x.getFlag(MODULE_ID, "camera") === true)) await o.unsetFlag(MODULE_ID, "camera");
   await game.settings.set(MODULE_ID, "cameraUser", u.id);
   const OBS = CONST.DOCUMENT_OWNERSHIP_LEVELS.OBSERVER;
   const updates = game.actors.filter((a) => a.hasPlayerOwner && (a.ownership?.[u.id] ?? -1) < OBS).map((a) => ({ _id: a.id, [`ownership.${u.id}`]: OBS }));
   if (updates.length) await Actor.updateDocuments(updates);
   ui.notifications?.info(T("Gm.setupDone", { name: u.name, n: updates.length }));
   return u.id;
+}
+
+/**
+ * GM: the remote-control macros (gm-console shows every macro the GM can run in its library: add these to a tablet board; also usable from
+ * the hotbar). Kept in one folder, found again by a flag, so a second call refreshes them instead of making copies. -> number created.
+ */
+export const MACROS = [
+  { key: "start", icon: "fa-solid fa-circle", cmd: "start()" },
+  { key: "stop", icon: "fa-solid fa-stop", cmd: "stop()" },
+  { key: "pause", icon: "fa-solid fa-pause", cmd: "togglePause()" },
+  { key: "chapter", icon: "fa-solid fa-bookmark", cmd: "chapter()" },
+  { key: "replay", icon: "fa-solid fa-clock-rotate-left", cmd: "replay()" },
+  { key: "wide", icon: "fa-solid fa-expand", cmd: "wide()" },
+  { key: "follow", icon: "fa-solid fa-crosshairs", cmd: "follow()" },
+  { key: "cut", icon: "fa-solid fa-scissors", cmd: "cut()" },
+  { key: "auto", icon: "fa-solid fa-wand-magic-sparkles", cmd: "unpin().then(() => api.obsScene(null))" }
+];
+const ICON_IMG = { start: "icons/svg/video.svg", stop: "icons/svg/cancel.svg", pause: "icons/svg/sleep.svg", chapter: "icons/svg/book.svg",
+  replay: "icons/svg/clockwork.svg", wide: "icons/svg/eye.svg", follow: "icons/svg/target.svg", cut: "icons/svg/sword.svg", auto: "icons/svg/aura.svg" };
+export async function createMacros() {
+  if (!game.user.isGM) return 0;
+  const name = T("Macro.folder");
+  let folder = game.folders.find((f) => f.type === "Macro" && f.getFlag(MODULE_ID, "macros") === true);
+  if (!folder) folder = await Folder.create({ name, type: "Macro", color: "#7a1f1f", flags: { [MODULE_ID]: { macros: true } } });
+  let made = 0;
+  for (const m of MACROS) {
+    const command = `// ${T(`Macro.${m.key}`)} (Moinen's OBS Director)\nconst api = game.modules.get("${MODULE_ID}")?.api;\nif (!api) return ui.notifications.warn("Moinen's OBS Director: off");\nreturn api.${m.cmd};`;
+    const data = { name: `OBS: ${T(`Macro.${m.key}`)}`, type: "script", img: ICON_IMG[m.key], command, folder: folder.id, flags: { [MODULE_ID]: { macro: m.key } } };
+    const old = game.macros.find((x) => x.getFlag(MODULE_ID, "macro") === m.key);
+    if (old) await old.update({ name: data.name, command, folder: folder.id });
+    else { await Macro.create(data); made++; }
+  }
+  ui.notifications?.info(T("Gm.macrosDone", { n: MACROS.length, folder: name }));
+  return made;
 }
 
 const send = (op, args = {}) => game.modules.get(MODULE_ID).api[op]?.(...(op === "chapter" ? [args.name] : []));
@@ -72,7 +108,8 @@ class RecPanel extends foundry.applications.api.ApplicationV2 {
         if (name) game.modules.get(MODULE_ID).api.chapter(name);
       },
       wide: () => game.modules.get(MODULE_ID).api.wide(), follow: () => game.modules.get(MODULE_ID).api.follow(), cut: () => game.modules.get(MODULE_ID).api.cut(),
-      unpin: () => game.modules.get(MODULE_ID).api.unpin(), saveLog: () => game.modules.get(MODULE_ID).api.saveLog(),
+      unpin: () => { const a = game.modules.get(MODULE_ID).api; a.unpin(); a.obsScene(null); }, saveLog: () => game.modules.get(MODULE_ID).api.saveLog(),
+      replay: () => game.modules.get(MODULE_ID).api.replay(), macros: () => createMacros(),
       setup: async (ev) => { const sel = ev.target.closest(".obsd-panel")?.querySelector("select[name=cam]"); await setupCamera(sel?.value || null); panel?.render(); }
     }
   };
@@ -94,6 +131,8 @@ class RecPanel extends foundry.applications.api.ApplicationV2 {
       <div class="obsd-row obsd-rec ${lg?.open ? (lg.paused ? "paused" : "live") : ""}"><span class="obsd-dot"></span><b>${rec}</b>
         <span class="obsd-time">${lg?.open ? EventLog.tc(lg.recMs) : ""}</span><span class="obsd-ch">${lg?.open ? `${T("Panel.chapters")}: ${lg.chapters}` : ""}</span></div>
       ${lg?.last ? `<div class="obsd-row obsd-last">${esc(lg.last)}</div>` : ""}
+      <div class="obsd-row"><label>${T("Panel.state")}</label><span>${st?.state ? esc(T(`State.${st.state}`)) : "—"}${st?.obsScene ? ` · ${esc(st.obsScene)}` : ""}${st?.scenePin ? " 📌" : ""}${st?.sceneErr ? ` <i class="obsd-err">${esc(st.sceneErr)}</i>` : ""}</span></div>
+      ${st?.replay ? `<div class="obsd-row"><label>${T("Panel.replay")}</label><span>${st.replay.ok ? esc(T("Panel.replaySaved", { t: new Date(st.replay.at).toLocaleTimeString() })) : `<i class="obsd-err">${esc(T(`Panel.replayErr.${st.replay.why === "replayOff" ? "off" : "other"}`))}</i>`}</span></div>` : ""}
       <div class="obsd-row"><label>${T("Panel.shot")}</label><span>${st?.shot ? esc(`${T(`Shot.${st.shot.type}`)} · ${T(`Kind.${st.shot.kind}`)}`) : "—"}${st?.hold ? ` <i>(${esc(T(`Hold.${st.hold}`))})</i>` : ""}${st?.pinned ? " 📌" : ""}</span></div>
       <div class="obsd-buttons">
         <button type="button" data-action="start" ${lg?.open ? "disabled" : ""}><i class="fa-solid fa-circle"></i> ${T("Panel.start")}</button>
@@ -106,6 +145,10 @@ class RecPanel extends foundry.applications.api.ApplicationV2 {
         <button type="button" data-action="follow" data-tooltip="${T("Panel.followHint")}"><i class="fa-solid fa-crosshairs"></i> ${T("Panel.follow")}</button>
         <button type="button" data-action="cut" data-tooltip="${T("Panel.cutHint")}"><i class="fa-solid fa-scissors"></i> ${T("Panel.cut")}</button>
         <button type="button" data-action="unpin" data-tooltip="${T("Panel.autoHint")}"><i class="fa-solid fa-wand-magic-sparkles"></i> ${T("Panel.auto")}</button>
+      </div>
+      <div class="obsd-buttons">
+        <button type="button" data-action="replay" data-tooltip="${T("Panel.replayHint")}" ${st?.replayOn ? "" : "disabled"}><i class="fa-solid fa-clock-rotate-left"></i> ${T("Panel.replayBtn")}</button>
+        <button type="button" data-action="macros" data-tooltip="${T("Panel.macrosHint")}"><i class="fa-solid fa-tablet-screen-button"></i> ${T("Panel.macros")}</button>
       </div>
       ${saved.length ? `<div class="obsd-row obsd-saved">${T("Panel.saved")}: ${esc(saved[0].path)}</div>` : ""}`;
     return el;

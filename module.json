@@ -1,8 +1,8 @@
 {
   "id": "moinens-obs-director",
   "title": "Moinen's OBS Director",
-  "description": "Nagrywanie gry przez OBS z osobnego klienta \"Kamera\" (gracz): ukryty interfejs, planer ujęć, który sam śledzi akcję w walce i poza nią, sterowanie OBS (window.obsstudio / obs-websocket v5) poleceniami MG, rozdziały i dziennik zdarzeń JSON.",
-  "version": "0.1.0",
+  "description": "Nagrywanie gry przez OBS z osobnego klienta \"Kamera\" (gracz): ukryty interfejs, planer ujęć, który sam śledzi akcję w walce i poza nią, sterowanie OBS (window.obsstudio / obs-websocket v5) poleceniami MG, sceny OBS według stanu gry, powtórki przy wielkich chwilach, automatyczny start i stop, rozdziały i dziennik zdarzeń JSON.",
+  "version": "0.2.0",
   "compatibility": {
     "minimum": "13",
     "verified": "14"
@@ -14,7 +14,7 @@
   ],
   "url": "https://github.com/Hexnen/moinens-obs-director",
   "manifest": "https://github.com/Hexnen/moinens-obs-director/releases/latest/download/module.json",
-  "download": "https://github.com/Hexnen/moinens-obs-director/releases/download/v0.1.0/module.zip",
+  "download": "https://github.com/Hexnen/moinens-obs-director/releases/download/v0.2.0/module.zip",
   "bugs": "https://github.com/Hexnen/moinens-obs-director/issues",
   "esmodules": [
     "scripts/module.mjs"
@@ -46,6 +46,36 @@
         "id": "moinens-technical-break",
         "type": "module",
         "reason": "Pauza nagrania na czas przerwy technicznej."
+      },
+      {
+        "id": "invincible-plus-ultra",
+        "type": "module",
+        "reason": "Taktyka (ciosy, pokonania), splash, podsumowanie sesji: ujęcia, rozdziały, powtórki, automatyczny stop."
+      },
+      {
+        "id": "moinens-talking-heads",
+        "type": "module",
+        "reason": "Ujęcie mówiącego, spektakl jako scena OBS i rozdział."
+      },
+      {
+        "id": "moinen-pixel-vfx",
+        "type": "module",
+        "reason": "Hook „efekt gra” na każdym kliencie: moce jako tematy kamery."
+      },
+      {
+        "id": "sketch-reveal",
+        "type": "module",
+        "reason": "Odsłony i przejścia scen: trzymanie kamery, scena OBS, rozdział."
+      },
+      {
+        "id": "tabletop-audio-soundpads",
+        "type": "module",
+        "reason": "Zmiana klimatu (soundscape) jako rozdział."
+      },
+      {
+        "id": "gm-console",
+        "type": "module",
+        "reason": "Makra OBS-reżysera jako kafelki tabletu."
       }
     ]
   }

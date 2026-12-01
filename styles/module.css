@@ -48,3 +48,4 @@ body.obsd-camera, body.obsd-camera #board { cursor: none !important; }
 .obsd-panel .obsd-buttons { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
 .obsd-panel .obsd-buttons button { font-size: 0.9em; padding: 2px 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 @keyframes obsd-blink { to { visibility: hidden; } }
+.obsd-panel .obsd-err { color: #e0602a; font-style: normal; }

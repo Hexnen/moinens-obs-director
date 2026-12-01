@@ -133,3 +133,45 @@ test("ObsLink obsstudio level 5 falls back to the websocket when obsstudio throw
   const r = await link.start(); assert.equal(r.ok, true); assert.equal(r.via, "websocket");
   link.close(); await m.close();
 });
+
+test("stage 3: OBS scenes and the replay buffer over obs-websocket (mock)", async () => {
+  const m = await startMockObs({ port: 0, password: PW });
+  const link = new ObsLink({ win: {}, url: m.url, password: PW }); await link.init();
+  assert.deepEqual(await link.sceneNames(), ["Kamera", "Walka", "Przerwa", "Spektakl", "Odsłona"]);
+  assert.equal(link.status().can.scene, true); assert.equal(link.status().can.replay, true);
+  let r = await link.setScene("Walka"); assert.equal(r.ok, true);
+  assert.ok(await until(() => link.scene === "Walka"), "the scene event updates the link");
+  r = await link.setScene("Nie ma takiej"); assert.equal(r.ok, false); assert.match(r.why, /No source/);
+  // replay: off -> a save says so; start it; save -> the saved path arrives as an event
+  assert.equal(link.status().replay.active, false);
+  r = await link.saveReplay(); assert.equal(r.ok, false); assert.equal(r.why, "replayOff");
+  r = await link.startReplay(); assert.equal(r.ok, true);
+  assert.equal((await link.startReplay()).already, true, "a second start is a no-op");
+  r = await link.saveReplay(); assert.equal(r.ok, true);
+  assert.ok(await until(() => link.status().replay.last === "C:/mock/replay-1.mp4"), "ReplayBufferSaved path");
+  assert.deepEqual(m.state.sceneLog, ["Walka"]);
+  link.close(); await m.close();
+});
+
+test("stage 3: the replay buffer state is read at connect; obsstudio level 3 saves, level 4 starts and switches scenes", async () => {
+  const m = await startMockObs({ port: 0, replay: true });
+  const l1 = new ObsLink({ win: {}, url: m.url }); await l1.init();
+  assert.equal(l1.status().replay.active, true);
+  l1.close(); await m.close();
+  const { win, calls } = studioWindow(4);
+  win.obsstudio.getStatus = (cb) => cb({ recording: false, paused: false, replaybuffer: false });
+  win.obsstudio.getCurrentScene = (cb) => cb({ name: "Kamera" });
+  win.obsstudio.startReplayBuffer = () => calls.push("replayStart");
+  win.obsstudio.saveReplayBuffer = () => calls.push("replaySave");
+  const link = new ObsLink({ win, mode: "obsstudio", url: "" }); await link.init();
+  assert.equal(link.scene, "Kamera");
+  assert.equal((await link.saveReplay()).why, "replayOff");
+  assert.equal((await link.startReplay()).via, "obsstudio");
+  assert.equal((await link.saveReplay()).via, "obsstudio");
+  assert.equal((await link.setScene("Walka")).via, "obsstudio");
+  assert.deepEqual(calls.filter((c) => /replay|scene/.test(c)), ["replayStart", "replaySave", "scene:Walka"]);
+  link.close();
+  const low = studioWindow(2); const l2 = new ObsLink({ win: low.win, mode: "obsstudio", url: "" }); await l2.init();
+  assert.equal((await l2.setScene("Walka")).ok, false, "level 2 cannot switch");
+  l2.close();
+});

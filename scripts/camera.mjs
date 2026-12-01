@@ -2,22 +2,32 @@
  * THE KAMERA CLIENT: the planner on the canvas, the signal collectors, the OBS link, the event log and the GM's commands.
  * Everything here runs only on the Kamera's browser (a PLAYER user): it sees, hears and records what players may.
  */
-import { MODULE_ID, CHANNEL, S, T } from "./shared.mjs";
+import { MODULE_ID, CHANNEL, S, T, isCameraUser } from "./shared.mjs";
 import { Planner, optionsFor, KIND_W } from "./planner-core.mjs";
 import { ObsLink } from "./obs-link.mjs";
 import { EventLog } from "./eventlog.mjs";
-import { mapTactics, chatKind, parseUuid } from "./signals-core.mjs";
+import { mapTactics, chatKind, parseUuid, soundscapeStarts, voiceEntries, mapPixelVfx, PADS } from "./signals-core.mjs";
+import { sceneState, SceneSwitcher, ReplayPlanner, AutoRec } from "./broadcast-core.mjs";
 
-const TICK_MS = 200, STATUS_MS = 3000;
-const LS_LOG = `${MODULE_ID}.openLog`, LS_BREAK = `${MODULE_ID}.pausedByBreak`;
+const TICK_MS = 200, STATUS_MS = 3000, BROADCAST_MS = 500;
+const TH = "moinens-talking-heads", MAPS = "moinen-maps";
+const LS_LOG = `${MODULE_ID}.openLog`, LS_BREAK = `${MODULE_ID}.pausedByBreak`, LS_AUTO = `${MODULE_ID}.autoDisarmed`;
 const BREAK = "moinens-technical-break";
 
 export const planner = new Planner();
 export const log = new EventLog();
 export let link = null;
 
-const hold = { director: 0, show: 0, spectacle: 0, reason: "" };   // (until: Date.now() ms; a lost "end" never holds for good)
+const hold = { director: 0, show: 0, spectacle: 0, splash: 0, reason: "" };   // (until: Date.now() ms; a lost "end" never holds for good)
 let lastMove = null, lastStatus = "", tickTimer = 0, saveTimer = 0;
+// stage 3: OBS scenes per state, replay buffer saves, automatic start / stop
+const scenes = new SceneSwitcher({ dwell: 1500 });
+const replays = new ReplayPlanner({ delay: 3000, gap: 20000 });
+const auto = new AutoRec({ emptyMs: 180000 });
+const bc = { state: "explore", reveal: "", lastScene: null, sceneErr: null, lastReplay: null, reviewId: null };
+const chapterAt = new Map();               // chapter name -> Date.now() of its last mark (repeats of the same name are throttled)
+let thStage = null;                        // talking-heads stage state (entries by id) for the `.voice` ids
+const frameMs = [];                        // the last frame times (ms) on this client: the camera moves on steady frames (research 4.5)
 const lastPos = new Map();                 // token id -> { x, y } (scene px, document) for move distances
 let combatSeen = { id: null, round: 0, turn: null, started: false };
 
@@ -38,7 +48,12 @@ export async function startCamera() {
   wire();
   await link.init().catch((e) => console.warn(`${MODULE_ID} | OBS link`, e));
   await afterReload();
+  useMaps();
+  if (lsGet(LS_AUTO)) auto.armed = false;
+  try { thStage = game.settings.get(TH, "stage"); } catch { thStage = null; }
+  try { canvas.app?.ticker?.add?.(() => { frameMs.push(canvas.app.ticker.deltaMS); if (frameMs.length > 4) frameMs.shift(); }); } catch { /* no ticker */ }
   tickTimer = setInterval(tick, TICK_MS);
+  setInterval(broadcast, BROADCAST_MS);
   setInterval(() => sendStatus(true), STATUS_MS);
   if (canvas?.ready) onCanvasReady();
   sendStatus(true);
@@ -74,7 +89,8 @@ function yieldReason() {
   if (hold.show > Date.now()) return "show";
   if (hold.director > Date.now()) return "director";
   if (hold.spectacle > Date.now()) return "spectacle";
-  if (document.querySelector(".sketch-reveal-overlay")) return "reveal";
+  if (revealOverlay()) return "reveal";
+  if (hold.splash > Date.now()) return "splash";
   const st = game.modules.get("moinen-maps")?.api?.director?.status?.();
   if (st?.take?.taken || st?.screen) return "director";
   return "";
@@ -85,7 +101,7 @@ function tick() {
     if (!S("plannerOn") || !canvas?.ready) return;
     planner.setTokens(tokensModel());
     const why = yieldReason();
-    if (why) { if (hold.reason !== why) { hold.reason = why; planner.hold(Infinity, why); add("hold", { why }); } return; }
+    if (why) { pendingMove = null; if (hold.reason !== why) { hold.reason = why; planner.hold(Infinity, why); add("hold", { why }); } return; }
     if (hold.reason) { hold.reason = ""; planner.release(now()); lastMove = null; add("hold", { why: "" }); }
     const v = view();
     const r = planner.tick(now(), v);
@@ -93,13 +109,26 @@ function tick() {
       add("shot", { type: r.shot.type, subj: r.shot.kind, tokens: r.shot.tokens, caption: r.shot.caption || undefined, why: r.why });
       if (r.chapter) chapter(chapterName(r.shot));
     }
-    if (r.move) moveTo(r.move, v);
+    const mv = r.move ?? pendingMove; pendingMove = null;
+    if (mv) moveTo(mv, v);
   } catch (e) { console.warn(`${MODULE_ID} | tick`, e); }
 }
 
+/** The frames are steady (research 4.5: no pan starts in a hitch); a move waits at most `MAX_WAIT` for it. */
+const MAX_WAIT = 700;
+let waitSince = 0, pendingMove = null;
+function steady() {
+  if (frameMs.length < 2) return true;
+  const ok = frameMs.slice(-2).every((d) => d < 34);
+  if (ok) { waitSince = 0; return true; }
+  waitSince ||= now();
+  if (now() - waitSince > MAX_WAIT) { waitSince = 0; return true; }
+  return false;
+}
 function moveTo(m, v) {
   const t = now();
   if (lastMove && t < lastMove.until && Math.hypot(m.x - lastMove.x, m.y - lastMove.y) < grid() * 0.5 && Math.abs(m.scale / lastMove.scale - 1) < 0.02) return;
+  if (!m.cut && m.ms && !steady()) { pendingMove = m; return; }     // (tried again on the next tick)
   if (m.cut || !m.ms) canvas.pan({ x: m.x, y: m.y, scale: m.scale });
   else canvas.animatePan({ x: m.x, y: m.y, scale: m.scale, duration: m.ms, easing: m.drift ? undefined : "easeInOutCosine" });
   lastMove = { ...m, until: t + (m.ms || 0) };
@@ -151,7 +180,8 @@ function wire() {
     trace("move", doc.id, prev ? `${prev.x},${prev.y}` : "-", `${cur.x},${cur.y}`, dist.toFixed(2));
     if (dist < 0.3) return;
     planner.setTokens(tokensModel());
-    sig({ kind: "move", tokens: [doc.id], dist }, false);
+    const half = { x: ((doc.width ?? 1) * grid()) / 2, y: ((doc.height ?? 1) * grid()) / 2 };
+    sig({ kind: "move", tokens: [doc.id], dist, from: prev ? { x: prev.x + half.x, y: prev.y + half.y } : undefined }, false);
     if (log.open) add("move", { token: doc.id, name: doc.name, dist: Math.round(dist * 10) / 10 });
   });
   Hooks.on("createToken", (doc) => { if (doc.parent?.id === canvas.scene?.id) lastPos.set(doc.id, { x: doc.x, y: doc.y }); });
@@ -160,6 +190,13 @@ function wire() {
   Hooks.on("updateCombat", (combat) => onCombat(combat));
   Hooks.on("combatStart", (combat) => onCombat(combat));
   Hooks.on("deleteCombat", (combat) => { if (combat.id === combatSeen.id) endCombat(); });
+  // a combatant marked defeated (plus-ultra's taken-out / dead mark, or the GM's skull): a kill, a replay moment
+  Hooks.on("updateCombatant", (cb, ch) => {
+    if (ch?.defeated !== true || cb.hidden || !cb.tokenId || !canvas.tokens.get(cb.tokenId)) return;
+    sig({ kind: "kill", tokens: [cb.tokenId], weight: 1, key: `kill:${cb.tokenId}` }, false);
+    bigMoment("kill");
+    if (log.open) add("defeated", { token: cb.tokenId, name: cb.token?.name ?? cb.name ?? "" });
+  });
 
   // chat: rolls / skill checks / in-character lines (the Kamera only receives what a player may see: whispers to others never arrive)
   Hooks.on("createChatMessage", (msg) => {
@@ -197,6 +234,7 @@ function wire() {
     if (kind === "shot" && data?.shot) {
       const s = data.shot;
       if (data.form === "take") hold.director = Date.now() + Math.min(20000, (s.len ?? 8000) + 2000);
+      if (data.form === "take" && s.kind === "destruction" && (s.weight ?? 0) >= 0.9) bigMoment("destruction");
       if (log.open) add("director", { shot: s.kind, form: data.form, caption: s.caption || undefined, w: s.weight });
       const tokens = (s.tokens ?? []).filter((id) => canvas.tokens.get(id));
       sig({ kind: "director", x: s.x, y: s.y, box: s.box ?? undefined, tokens: tokens.length ? tokens : undefined, weight: s.weight ?? 0.7, caption: s.caption || "" }, false);
@@ -207,31 +245,71 @@ function wire() {
   // the destruction show
   Hooks.on("moinenMapsCinematic", (phase, data) => {
     if (phase === "start") { hold.show = Date.now() + 90000; chapter(T("Kind.destruction")); }
-    else if (phase === "impact" && Number.isFinite(data?.x)) sig({ kind: "destruction", x: data.x, y: data.y, weight: 1 }, false);
+    else if (phase === "impact" && Number.isFinite(data?.x)) { sig({ kind: "destruction", x: data.x, y: data.y, weight: 1 }, false); bigMoment("destruction"); }
     else if (phase === "end") hold.show = 0;
     if (log.open && phase !== "stroke") add("show", { phase });
   });
   // invincible-plus-ultra: the public tactics stream and the splash moment
   Hooks.on("invincible-plus-ultra.tactics", (ev) => {
-    const { sig: s, chapter: ch } = mapTactics(ev, combatantToken);
+    const { sig: s, chapter: ch, big } = mapTactics(ev, combatantToken);
     if (s) sig(s, false);
+    if (s && big) bigMoment(s.kind);
     if (log.open) add("tactics", { type: ev?.type });
     if (ch === "combatStart" && log.open && game.combat && log.data.meta.combatId !== game.combat.id) { log.data.meta.combatId = game.combat.id; chapter(T("Ch.combatStart")); }
   });
-  Hooks.on("invincible-plus-ultra.splashMoment", (m) => { if (log.open && m?.phase === "land") add("splash", {}); });
+  // the splash "POW!" lands on this page: the camera holds still for it (research 4.3 "hold"); a blow that hurt somebody is a chapter
+  Hooks.on("invincible-plus-ultra.splashMoment", (m) => {
+    if (m?.phase !== "land") return;
+    hold.splash = Date.now() + 1800;
+    if (log.open) add("splash", { targets: Array.isArray(m.targets) ? m.targets.length : undefined });
+    if (Array.isArray(m.targets) && m.targets.length) chapter(T("Ch.blow"), 20000);
+  });
+  // plus-ultra's session review (the end of the evening): a chapter when it opens; when it is archived an automatic recording stops
+  Hooks.on("invincible-plus-ultra.session", (info) => {
+    const ses = info?.session;
+    if (info?.kind === "state" && ses?.state === "open" && ses.id && ses.id !== bc.reviewId) { bc.reviewId = ses.id; chapter(T("Ch.review")); }
+    if (info?.kind === "archive" && auto.sessionEnd(S("autoRec"), log.open) === "stop") {
+      add("auto", { op: "stop", why: "sessionEnd" });
+      setTimeout(() => { if (log.open) local("stop", { auto: true }); }, 8000);    // (the review's last frames stay on the recording)
+    }
+  });
   // talking heads (if present): the speaker, the Discord voice, the spectacle
+  Hooks.on("moinensTalkingHeads.stageChanged", (st) => { thStage = st; });
   Hooks.on("moinensTalkingHeads.speaker", (entry) => speakEntry(entry, 1));
-  Hooks.on("moinensTalkingHeads.voice", (v) => { for (const e of Array.isArray(v) ? v : (v?.speakers ?? [])) speakEntry(e, 0.9); });
+  Hooks.on("moinensTalkingHeads.voice", (v) => { for (const e of voiceEntries(v, thStage?.entries)) speakEntry(e, 0.9); });
   Hooks.on("moinensTalkingHeads.spectacle", (s) => {
-    if (s?.phase === "start" || s?.phase === "play") { hold.spectacle = Date.now() + Math.min(30000, Number(s.endsInMs) || 6000); chapter(T("Kind.spectacle")); }
+    if (s?.phase === "start" || s?.phase === "play") { hold.spectacle = Date.now() + Math.min(30000, (Number(s.endsInMs) || 6000) + 500); chapter(T("Kind.spectacle"), 5000); }
+    else if (s?.phase === "clash") bigMoment("spectacle");
     else if (s?.phase === "end" || s?.phase === "done") hold.spectacle = 0;
     if (log.open) add("spectacle", { phase: s?.phase, show: s?.kind });
   });
   Hooks.on("sketchReveal.phase", (p) => { if (log.open) add("reveal", { phase: typeof p === "string" ? p : p?.phase }); });
-  // Sequencer effects (pixel-vfx and others play through it on every client)
+  // sketch-reveal overlays on THIS page (splash, scene transition, newspaper): the camera holds, OBS may switch to the "reveal" scene
+  try { new MutationObserver(onRevealDom).observe(document.body, { childList: true }); } catch { /* no DOM */ }
+  // pixel-vfx: "an effect plays" on this client (where, who, how long) - a planner subject; a top-level power is a replay moment
+  Hooks.on("moinenPixelVfx.play", (info) => {
+    if (info?.scene && info.scene !== canvas.scene?.id) return;
+    const s = mapPixelVfx(info);
+    if (!s) return;
+    if (s.tokens) s.tokens = s.tokens.filter((id) => canvas.tokens.get(id));
+    if (!s.tokens?.length && !(Number.isFinite(s.x) && visibleAt(s.x, s.y))) return;
+    lastPvfx = Date.now();
+    sig(s, false);
+    if (log.open) add("vfx", { preset: info.preset, power: info.power || undefined, level: info.level || undefined, ms: info.ms ?? undefined });
+  });
+  // Sequencer effects (other modules; pixel-vfx itself is heard above, so its Sequencer plays right after its hook are not counted twice)
   Hooks.on("createSequencerEffect", (eff) => {
+    if (Date.now() - lastPvfx < 1500) return;
     const p = eff?.source?.center ?? eff?.position ?? null;
     if (p && Number.isFinite(p.x) && Number.isFinite(p.y) && visibleAt(p.x, p.y)) sig({ kind: "vfx", x: p.x, y: p.y, weight: 0.8 }, false);
+  });
+  // tabletop-audio-soundpads: a new soundscape is a new mood -> a chapter (Stop All, stops, volume / position saves are not)
+  Hooks.on("updatePlaylist", (pl, ch) => {
+    if (!pl?.flags?.[PADS]?.managed || !Array.isArray(ch?.sounds)) return;
+    for (const name of soundscapeStarts(ch.sounds, (id) => pl.sounds?.get(id))) {
+      if (log.open) add("soundscape", { name });
+      chapter(T("Ch.soundscape", { name }), 30000);
+    }
   });
   // technical break: pause / resume the recording
   Hooks.on("updateSetting", (setting) => { if (setting.key === `${BREAK}.active`) onBreak(!!setting.value); });
@@ -272,13 +350,118 @@ function onCombat(combat) {
     sig({ kind: "combat", tokens: combat.combatants.map((c) => c.tokenId).filter((id) => id && canvas.tokens.get(id)), weight: 1, key: "combat" }, false);
   }
   if (combat.round !== combatSeen.round) { combatSeen.round = combat.round; chapter(T("Ch.round", { n: combat.round })); }
-  planner.setCombat({ turnToken: hidden ? null : tok, round: combat.round });
+  planner.setCombat({ turnToken: hidden ? null : tok, nextToken: nextCombatantToken(combat), round: combat.round }, now());
   if (tok && tok !== combatSeen.turn) { combatSeen.turn = tok; if (!hidden) sig({ kind: "turn", tokens: [tok], weight: 0.9 }); }
+}
+/** The token of the next combatant in the turn order that the Kamera may see (not hidden, not defeated), or null. */
+function nextCombatantToken(combat) {
+  const turns = combat.turns ?? [], n = turns.length;
+  if (n < 2 || !Number.isInteger(combat.turn)) return null;
+  for (let k = 1; k < n; k++) {
+    const c = turns[(combat.turn + k) % n];
+    if (c && !c.hidden && !c.isDefeated && c.tokenId && canvas.tokens.get(c.tokenId)) return c.tokenId;
+  }
+  return null;
 }
 function endCombat() {
   combatSeen = { id: null, round: 0, turn: null, started: false };
   planner.setCombat(null);
   chapter(T("Ch.combatEnd"));
+}
+
+/* ------------------------------------------------------------------ broadcast: OBS scenes, replays, automatic start / stop */
+
+let lastPvfx = 0;
+/** A sketch-reveal overlay on this page (not its export progress window): "splash" | "transition" | "newspaper" | "". */
+function revealOverlay() {
+  const el = [...document.querySelectorAll("body > .sketch-reveal-overlay")].find((e) => !e.classList.contains("sr-export-progress"));
+  if (!el) return "";
+  return el.classList.contains("sr-newspaper") ? "newspaper" : el.classList.contains("sr-transition") ? "transition" : "splash";
+}
+function onRevealDom() {
+  const r = revealOverlay();
+  if (r === bc.reveal) return;
+  const was = bc.reveal; bc.reveal = r;
+  if (log.open) add("reveal", { overlay: r || "end" });
+  // (a scene transition gets its chapter from the new scene; a splash or the newspaper gets its own)
+  if (r && !was && r !== "transition") chapter(T(r === "newspaper" ? "Ch.newspaper" : "Ch.reveal"), 10000);
+}
+
+/** A big moment (kill, big destruction, a spectacle's clash): the replay buffer is saved a few seconds later (several moments -> one save). */
+function bigMoment(kind) {
+  if (!S("replay") || !log.open || log.paused) return;
+  if (replays.moment(kind, Date.now()) && log.open) add("replayMoment", { kind });
+}
+const playersOnline = () => game.users.filter((u) => u.active && !u.isGM && !isCameraUser(u)).length;
+
+/** Every BROADCAST_MS: the OBS scene for the state, a due replay save, the automatic start / stop. */
+let bcBusy = false;
+async function broadcast() {
+  if (bcBusy) return;                       // (a slow OBS answer: the next round waits for this one)
+  bcBusy = true;
+  try {
+    // automatic recording
+    const a = auto.step({ mode: S("autoRec"), gm: !!game.users.activeGM, players: playersOnline(), combat: !!game.combat?.started, recording: log.open, ready: !!canvas?.ready }, Date.now());
+    if (a === "start") { await local("start", { auto: true }); add("auto", { op: "start", mode: S("autoRec") }); }
+    else if (a === "stop") { add("auto", { op: "stop", why: "empty" }); await local("stop", { auto: true }); }
+    // (a GM's manual stop / start keeps the automatic start off across a reload of this page, until the table empties)
+    const disarmed = !auto.armed && !auto.auto ? "1" : null;
+    if (disarmed !== lsGet(LS_AUTO)) lsSet(LS_AUTO, disarmed);
+    // the OBS scene
+    const st = sceneState({ breakOn: breakActive(), spectacle: hold.spectacle > Date.now(), show: hold.show > Date.now(), reveal: !!bc.reveal, combat: !!combatSeen.started });
+    if (st !== bc.state) { bc.state = st; if (log.open) add("state", { state: st }); }
+    if (S("obsScenes") && link?.status().can.scene) {
+      const names = { explore: S("sceneExplore"), combat: S("sceneCombat"), break: S("sceneBreak"), spectacle: S("sceneSpectacle"), reveal: S("sceneReveal") };
+      const want = scenes.step(st, names, Date.now(), link.scene);
+      if (want) {
+        const r = await link.setScene(want.name);
+        bc.lastScene = want.name; bc.sceneErr = r.ok ? null : `${want.name}: ${r.why}`;
+        if (log.open) add("obsScene", { name: want.name, state: want.state, ...brief(r) });
+        sendStatus();
+      }
+    }
+    // a due replay save
+    const due = replays.take(Date.now());
+    if (due) {
+      const r = await link.saveReplay();
+      bc.lastReplay = { ok: r.ok, why: r.why ?? null, at: Date.now(), kinds: due.why };
+      if (log.open) add("replay", { kinds: due.why, ...brief(r) });
+      sendStatus();
+    }
+  } catch (e) { console.warn(`${MODULE_ID} | broadcast`, e); }
+  finally { bcBusy = false; }
+}
+
+/**
+ * moinen-maps (when present): on the Kamera the director's take-overs go back to the planner's shot (`api.director.baseView`), the
+ * client uses the director's "camera" mode (always take, never the edge markers, players' busy-ness ignored) and the led fight follows
+ * the action. Each only when that maps version offers it (dev/maps-phase2.md); otherwise nothing changes on the maps side.
+ */
+function useMaps() {
+  const api = game.modules.get(MAPS)?.active ? game.modules.get(MAPS).api : null;
+  const out = { baseView: false, cameraMode: false, follow: null };
+  if (!api) return (bc.maps = out);
+  try {
+    if (typeof api.director?.baseView === "function") {
+      api.director.baseView(() => (S("plannerOn") && canvas?.ready ? planner.baseTarget(view()) : null));
+      out.baseView = true;
+    }
+  } catch (e) { console.warn(`${MODULE_ID} | maps baseView`, e); }
+  try {
+    const def = game.settings.settings.get(`${MAPS}.dirMode`);
+    const choices = def?.choices ?? def?.type?.choices ?? {};
+    if (Object.prototype.hasOwnProperty.call(choices, "camera") && game.settings.get(MAPS, "dirMode") !== "camera") { game.settings.set(MAPS, "dirMode", "camera"); }
+    out.cameraMode = Object.prototype.hasOwnProperty.call(choices, "camera");
+  } catch { /* no dirMode */ }
+  try {
+    const cam = api.zones?.camera;
+    if (typeof cam === "function") {
+      const cur = cam();
+      if (cur?.follow !== "action") cam({ follow: "action" });
+      out.follow = "action";
+    }
+  } catch (e) { console.warn(`${MODULE_ID} | maps follow`, e); }
+  return (bc.maps = out);
 }
 
 /* ------------------------------------------------------------------ technical break */
@@ -312,8 +495,12 @@ function add(kind, data) { if (!log.open) return; log.add(kind, data); saveSoon(
 function saveSoon() { if (!saveTimer) saveTimer = setTimeout(saveNow, 1500); }
 function saveNow() { clearTimeout(saveTimer); saveTimer = 0; lsSet(LS_LOG, log.open ? JSON.stringify(log.toJSON()) : null); }
 
-async function chapter(name) {
+/** A chapter (in the log always, in OBS when it can). `minGap` ms: the same name again within it is skipped (a splash per blow, a
+ *  soundscape toggled back and forth must not flood the chapter list). */
+async function chapter(name, minGap = 0) {
   if (!log.open || !name) return;
+  if (minGap && Date.now() - (chapterAt.get(name) ?? -Infinity) < minGap) return;
+  chapterAt.set(name, Date.now());
   const r = S("chapters") ? await link.chapter(name) : { ok: false };
   log.chapter(name, Date.now(), r.ok ? r.via : null);
   saveSoon(); sendStatus();
@@ -330,10 +517,13 @@ export async function local(op, args = {}) {
   switch (op) {
     case "start": {
       if (log.open) return sendStatus(true);
-      log.begin({ world: game.world.id, user: game.user.name, scene: canvas.scene?.name ?? "", style: S("style"), version: game.modules.get(MODULE_ID).version });
+      if (!args.auto) auto.manual();
+      log.begin({ world: game.world.id, user: game.user.name, scene: canvas.scene?.name ?? "", style: S("style"), version: game.modules.get(MODULE_ID).version, auto: !!args.auto });
       const r = await link.start();
       add("obs", { op: "start", ...brief(r) });
       if (!r.ok && r.why !== "noObs") ui.notifications?.warn(T("Err.obs", { why: r.why }));
+      if (S("replay") && S("replayStart")) { const rb = await link.startReplay(); if (!rb.already) add("obs", { op: "replayStart", ...brief(rb) }); }
+      chapterAt.clear();
       log.data.meta.sceneId = canvas.scene?.id;
       if (game.combat?.started && game.combat.scene?.id === canvas.scene?.id) log.data.meta.combatId = game.combat.id;
       chapter(T("Ch.scene", { name: canvas.scene?.navName || canvas.scene?.name || "" }));
@@ -341,13 +531,26 @@ export async function local(op, args = {}) {
     }
     case "stop": {
       if (!log.open) return sendStatus(true);
+      if (!args.auto) auto.manual();
       const r = await link.stop();
       const json = log.end(Date.now(), { path: r?.data?.outputPath ?? link.status().rec.path ?? null, obs: brief(r) });
       saveNow(); sendLog(json, true); break;
     }
     case "pause": { if (!log.open || log.paused) break; const r = await link.pause(); log.pause(Date.now(), "gm"); add("obs", { op: "pause", ...brief(r) }); saveNow(); break; }
     case "resume": { if (!log.paused) break; lsSet(LS_BREAK, null); const r = await link.resume(); log.resume(Date.now(), "gm"); add("obs", { op: "resume", ...brief(r) }); saveNow(); break; }
+    case "pauseToggle": return local(log.paused ? "resume" : "pause", args);
     case "chapter": await chapter(args.name || T("Ch.manual")); break;
+    case "replay": {                       // save the replay buffer now (a GM's tile)
+      const r = await link.saveReplay();
+      bc.lastReplay = { ok: r.ok, why: r.why ?? null, at: Date.now(), kinds: ["gm"] };
+      add("replay", { kinds: ["gm"], ...brief(r) });
+      break;
+    }
+    case "scene": {                        // pin one OBS scene by name (null / "" = back to the automatic choice)
+      scenes.setPin(args.name || null);
+      add("gm", { op, name: args.name || null });
+      break;
+    }
     case "wide": planner.pinWide(t, args.ms ?? 15000); add("gm", { op }); break;
     case "follow": if (planner.pinFollow(args.ids ?? [], t, args.ms ?? 30000)) add("gm", { op, tokens: args.ids }); break;
     case "cut": planner.pinLast(t); add("gm", { op }); break;
@@ -374,7 +577,9 @@ export function statusNow() {
     link: ls ? { mode: ls.mode, dry: ls.dry, studio: ls.studio, ws: { state: ls.ws.state, error: ls.ws.error, version: ls.ws.version }, rec: ls.rec, scene: ls.scene, can: ls.can } : null,
     log: log.data ? { id: log.data.id, open: log.open, paused: log.paused, recMs: log.recMs(Date.now()), chapters: log.data.chapters.length, entries: log.data.entries.length, last: log.data.chapters.at(-1)?.name ?? "" } : null,
     shot: planner.cur ? { type: planner.cur.type, kind: planner.cur.kind, tokens: planner.cur.tokens } : null,
-    hold: hold.reason, pinned: planner.override ? planner.override.type : null, plannerOn: !!S("plannerOn")
+    hold: hold.reason, pinned: planner.override ? planner.override.type : null, plannerOn: !!S("plannerOn"),
+    state: bc.state, obsScene: ls?.scene ?? null, scenePin: scenes.pin, sceneErr: bc.sceneErr, replay: bc.lastReplay, replayOn: !!ls?.replay?.active,
+    auto: S("autoRec") ?? "off", maps: bc.maps ?? null
   };
 }
 function sendStatus(force = false) {
@@ -386,4 +591,6 @@ function sendStatus(force = false) {
 }
 
 /** For checks: what the planner holds now. */
-export const debug = () => ({ trace: traceBuf.slice(), lastPos: Object.fromEntries(lastPos), cur: planner.cur, subjects: [...planner.subjects.values()].map((s) => ({ key: s.key, kind: s.kind, raw: +planner.raw(s, now()).toFixed(3) })), hold: { ...hold }, KIND_W });
+export const debug = () => ({ trace: traceBuf.slice(), lastPos: Object.fromEntries(lastPos), cur: planner.cur, subjects: [...planner.subjects.values()].map((s) => ({ key: s.key, kind: s.kind, raw: +planner.raw(s, now()).toFixed(3) })), hold: { ...hold }, KIND_W,
+  bc: { ...bc }, scenes: { state: scenes.state, sent: scenes.sent, pin: scenes.pin }, replays: { due: replays.due, why: replays.why.slice(), lastSave: replays.lastSave },
+  auto: { armed: auto.armed, auto: auto.auto, emptySince: auto.emptySince }, combat: planner.combat });
