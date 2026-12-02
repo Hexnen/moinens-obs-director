@@ -47,6 +47,7 @@ export async function startCamera() {
   link = new ObsLink({ mode: S("linkMode") ?? "auto", url: S("wsUrl"), password: S("wsPassword"), onChange: (what) => { if (what === "rec") onRecState(); sendStatus(); } });
   wire();
   await link.init().catch((e) => console.warn(`${MODULE_ID} | OBS link`, e));
+  unlockAudio();
   await afterReload();
   useMaps();
   if (lsGet(LS_AUTO)) auto.armed = false;
@@ -58,6 +59,23 @@ export async function startCamera() {
   if (canvas?.ready) onCanvasReady();
   sendStatus(true);
   console.log(`${MODULE_ID} | Kamera ready (link ${link.status().mode}, dry=${link.dry})`);
+}
+
+/**
+ * Game sound of the Kamera (P10, live): Foundry keeps its audio locked until the first user gesture (pointerdown / keydown on
+ * the document), so after every load of the Browser Source (OBS start, F5, the break's reload) the recording was SILENT until
+ * someone clicked "Interact". OBS's CEF allows autoplay, so inside OBS (window.obsstudio) one synthetic gesture is enough: Foundry
+ * creates its AudioContexts and they run. Not done in a normal browser (there a context without a real gesture stays suspended).
+ */
+function unlockAudio() {
+  if (!window.obsstudio || !game.audio?.locked) return;
+  try { document.dispatchEvent(new PointerEvent("pointerdown")); } catch { /* */ }
+}
+
+/** Other users' cursors (the GM's pointer with its name) are not drawn on the recording while the interface is hidden. */
+function hideCursors() {
+  const c = canvas?.controls?.cursors;
+  if (c) c.visible = !document.body.classList.contains("obsd-camera");
 }
 
 /** After a reload: the log is restored; if the break that paused it is over, resume. */
@@ -327,6 +345,7 @@ function speakEntry(entry, weight) {
 }
 
 function onCanvasReady() {
+  hideCursors();
   planner.resetScene();
   const r = canvas.dimensions?.sceneRect;
   planner.configure({ grid: grid(), bounds: r ? { x0: r.x, y0: r.y, x1: r.x + r.width, y1: r.y + r.height } : null });
@@ -526,6 +545,9 @@ export async function local(op, args = {}) {
       chapterAt.clear();
       log.data.meta.sceneId = canvas.scene?.id;
       if (game.combat?.started && game.combat.scene?.id === canvas.scene?.id) log.data.meta.combatId = game.combat.id;
+      // obsstudio.startRecording() returns before the output runs; a chapter sent before that is refused by OBS (P10: the first
+      // chapter "Scene: ..." was missing from the MP4). Wait for the recording to be active (at most 3 s).
+      for (let i = 0; r.ok && i < 30 && !link.status().rec.active; i++) await new Promise((res) => setTimeout(res, 100));
       chapter(T("Ch.scene", { name: canvas.scene?.navName || canvas.scene?.name || "" }));
       saveNow(); break;
     }
@@ -555,7 +577,7 @@ export async function local(op, args = {}) {
     case "follow": if (planner.pinFollow(args.ids ?? [], t, args.ms ?? 30000)) add("gm", { op, tokens: args.ids }); break;
     case "cut": planner.pinLast(t); add("gm", { op }); break;
     case "unpin": planner.unpin(); break;
-    case "ui": document.body.classList.toggle("obsd-camera", !args.on); break;
+    case "ui": document.body.classList.toggle("obsd-camera", !args.on); hideCursors(); break;
     case "saveLog": sendLog(log.toJSON(), false); break;
     case "reconnect": await link.reconnect(); break;
     case "status": break;
