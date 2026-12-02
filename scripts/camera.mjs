@@ -44,7 +44,12 @@ export async function startCamera() {
   planner.configure(optionsFor(S("style"), { grid: grid() }));
   // a recording that was open before a reload (technical-break unlock, F5, a crash) goes on
   try { const j = JSON.parse(lsGet(LS_LOG) ?? "null"); if (j && j.endedAt === null) log.restore(j); } catch { /* */ }
-  link = new ObsLink({ mode: S("linkMode") ?? "auto", url: S("wsUrl"), password: S("wsPassword"), onChange: (what) => { if (what === "rec") onRecState(); sendStatus(); } });
+  link = new ObsLink({ mode: S("linkMode") ?? "auto", url: S("wsUrl"), password: S("wsPassword"), onChange: (what) => {
+    if (what === "rec") onRecState();
+    // (a buffer held by a pause whose restart could not happen yet - OBS was gone - comes back with the link / the running recording)
+    if ((what === "ws" || what === "rec") && log.open && !log.paused && log.data.meta.replayHeld) restartHeldReplay();
+    sendStatus();
+  } });
   wire();
   await link.init().catch((e) => console.warn(`${MODULE_ID} | OBS link`, e));
   unlockAudio();
@@ -85,10 +90,11 @@ async function afterReload() {
   const breakOn = breakActive();
   if (lsGet(LS_BREAK) && !breakOn && S("pauseOnBreak")) {
     lsSet(LS_BREAK, null);
-    if (link.status().rec.paused) await link.resume();
-    if (log.resume(Date.now(), "breakEnd")) chapter(T("Ch.resumed"));
+    if (await resumeRec("breakEnd")) chapter(T("Ch.resumed"));
   }
   add("reload", { obsRec: link.status().rec.active });
+  // (reloaded after a resume but before the buffer came back: start it now)
+  if (log.data.meta.replayHeld && !log.paused) await restartHeldReplay();
 }
 
 /* ------------------------------------------------------------------ the camera loop */
@@ -494,17 +500,56 @@ async function onBreak(on) {
   if (on) {
     if (log.paused) return;
     lsSet(LS_BREAK, "1");
-    chapter(T("Ch.break"));
-    const r = await link.pause();
-    log.pause(Date.now(), "break"); add("obs", { op: "pause", ...brief(r) });
-    saveNow();
+    chapter(T("Ch.break"));                // (sent before the pause requests, so OBS gets it while the recording still runs)
+    await pauseRec("break");
   } else {
     // (technical-break reloads players' pages when it ends: afterReload() finishes this if the page goes first)
+    // (only a pause made BY the break ends with it: a GM's pause from before the break stays - D247)
+    if (!lsGet(LS_BREAK)) { add("break", { on }); return; }
     lsSet(LS_BREAK, null);
-    const r = await link.resume();
-    if (log.resume(Date.now(), "breakEnd")) { add("obs", { op: "resume", ...brief(r) }); chapter(T("Ch.resumed")); }
-    saveNow();
+    if (await resumeRec("breakEnd")) chapter(T("Ch.resumed"));
   }
+}
+
+/**
+ * Pause / resume the recording without OBS's replay-buffer warning (P10, D245): a running buffer is stopped before the pause and
+ * started again after the resume, once the recording runs. Whether it ran is kept in the log's meta (`replayHeld`), which lives in
+ * localStorage, so a reload of the Kamera during the pause (the break's end, F5) still restarts it. A replay save that was due is dropped
+ * (the buffer's content is lost with the stop). Only the technical break and the GM's Pause / Resume call these; the game pause
+ * (Space) does not touch the recording at all (D246).
+ */
+async function pauseRec(why) {
+  if (!log.open || log.paused) return false;
+  replays.cancel();
+  const r = await link.pauseQuiet();
+  if (r.replayWasOn) { log.data.meta.replayHeld = true; add("obs", { op: "replayStop", ...brief(r.replay) }); }
+  log.pause(Date.now(), why); add("obs", { op: "pause", ...brief(r.rec) });
+  saveNow(); sendStatus();
+  return true;
+}
+async function resumeRec(why) {
+  if (!log.paused) return false;
+  const held = !!log.data.meta.replayHeld;
+  const r = await link.resumeQuiet();
+  log.resume(Date.now(), why); add("obs", { op: "resume", ...brief(r.rec) });
+  saveNow();
+  if (held) restartHeldReplay();         // (not awaited: the "resumed" chapter goes first; the buffer follows once OBS runs again)
+  sendStatus();
+  return true;
+}
+/** The buffer that a pause stopped starts again once the recording runs; kept for later (an OBS reconnect, a reload) when it cannot yet. */
+let replayBusy = false;
+async function restartHeldReplay() {
+  if (replayBusy || !log.open || log.paused || !log.data.meta.replayHeld) return;
+  replayBusy = true;
+  try {
+    const r = await link.replayAfterResume();
+    if (r.ok || r.already) delete log.data.meta.replayHeld;
+    else if (link.status().dry) return;                // (no OBS link now: try again when it comes back)
+    else if (r.why === "recNotRunning" && !link.status().rec.active) delete log.data.meta.replayHeld;   // (OBS stopped recording: nothing to pair with)
+    add("obs", { op: "replayStart", after: "pause", ...brief(r) });
+    saveNow();
+  } finally { replayBusy = false; }
 }
 
 /* ------------------------------------------------------------------ recording / log */
@@ -537,6 +582,7 @@ export async function local(op, args = {}) {
     case "start": {
       if (log.open) return sendStatus(true);
       if (!args.auto) auto.manual();
+      lsSet(LS_BREAK, null);
       log.begin({ world: game.world.id, user: game.user.name, scene: canvas.scene?.name ?? "", style: S("style"), version: game.modules.get(MODULE_ID).version, auto: !!args.auto });
       const r = await link.start();
       add("obs", { op: "start", ...brief(r) });
@@ -554,12 +600,14 @@ export async function local(op, args = {}) {
     case "stop": {
       if (!log.open) return sendStatus(true);
       if (!args.auto) auto.manual();
+      lsSet(LS_BREAK, null); delete log.data.meta.replayHeld;     // (stopped during a pause: the buffer is not restarted for nothing)
       const r = await link.stop();
       const json = log.end(Date.now(), { path: r?.data?.outputPath ?? link.status().rec.path ?? null, obs: brief(r) });
       saveNow(); sendLog(json, true); break;
     }
-    case "pause": { if (!log.open || log.paused) break; const r = await link.pause(); log.pause(Date.now(), "gm"); add("obs", { op: "pause", ...brief(r) }); saveNow(); break; }
-    case "resume": { if (!log.paused) break; lsSet(LS_BREAK, null); const r = await link.resume(); log.resume(Date.now(), "gm"); add("obs", { op: "resume", ...brief(r) }); saveNow(); break; }
+    // (the GM's Pause / Resume also stop / restart the replay buffer, as the break does: no OBS warning - D248, for the owner to confirm)
+    case "pause": await pauseRec("gm"); break;
+    case "resume": { if (!log.paused) break; lsSet(LS_BREAK, null); await resumeRec("gm"); break; }
     case "pauseToggle": return local(log.paused ? "resume" : "pause", args);
     case "chapter": await chapter(args.name || T("Ch.manual")); break;
     case "replay": {                       // save the replay buffer now (a GM's tile)

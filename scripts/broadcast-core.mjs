@@ -73,6 +73,8 @@ export class ReplayPlanner {
     return r;
   }
   pending() { return this.due !== null; }
+  /** Drop a pending save (the recording pauses and the buffer stops: there is nothing to save). The gap is not restarted. */
+  cancel() { const had = this.due !== null; this.due = null; this.why = []; return had; }
 }
 
 export class AutoRec {

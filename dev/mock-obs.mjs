@@ -8,7 +8,9 @@
  * does not have), GetSceneList, GetReplayBufferStatus, StartReplayBuffer, StopReplayBuffer, SaveReplayBuffer (501 when the buffer is off),
  * GetLastReplayBufferReplay, and emits RecordStateChanged / CurrentProgramSceneChanged / ReplayBufferStateChanged / ReplayBufferSaved
  * events to identified clients that subscribed to them.
- * Options: { scenes: [names] (default Kamera, Walka, Przerwa, Spektakl, Odsłona), replay: true = the buffer runs from the start }.
+ * Options: { scenes: [names] (default Kamera, Walka, Przerwa, Spektakl, Odsłona), replay: true = the buffer runs from the start, replayStopMs: the buffer's
+ * STOPPING -> STOPPED delay }. `state.warnings` collects what would raise OBS's modal "cannot save replays while the recording is paused"
+ * (a PauseRecord while the buffer is not yet STOPPED, a StartReplayBuffer while the recording is paused).
  */
 import http from "node:http";
 import crypto from "node:crypto";
@@ -44,8 +46,9 @@ function decode(buf) {
 }
 
 export async function startMockObs({ port = 44555, host = "127.0.0.1", password = "", hybrid = true, version = "5.6.0", log = null,
-  scenes = ["Kamera", "Walka", "Przerwa", "Spektakl", "Odsłona"], replay = false } = {}) {
+  scenes = ["Kamera", "Walka", "Przerwa", "Spektakl", "Odsłona"], replay = false, replayStopMs = 0 } = {}) {
   const state = { active: false, paused: false, scene: scenes[0] ?? "Kamera", scenes: [...scenes], sceneLog: [], replay: !!replay, replays: [],
+    replayStopping: false, warnings: [],
     requests: [], chapters: [], clients: new Set(), file: 0 };
   const server = http.createServer((req, res) => { res.writeHead(426); res.end("websocket only"); });
   server.on("upgrade", (req, sock) => {
@@ -104,7 +107,11 @@ export async function startMockObs({ port = 44555, host = "127.0.0.1", password 
         if (!state.active) return bad(501, "Recording is not active.");
         const path = `C:/mock/rec-${state.file}.mp4`; state.active = false; state.paused = false; ok({ outputPath: path }); return recEvent("OBS_WEBSOCKET_OUTPUT_STOPPED", path);
       }
-      case "PauseRecord": if (!state.active || state.paused) return bad(501, "Not active or already paused."); state.paused = true; ok(); return recEvent("OBS_WEBSOCKET_OUTPUT_PAUSED");
+      case "PauseRecord":
+        if (!state.active || state.paused) return bad(501, "Not active or already paused.");
+        state.paused = true;
+        if (state.replay) state.warnings.push("pause");        // real OBS: the modal "cannot save replays while the recording is paused"
+        ok(); return recEvent("OBS_WEBSOCKET_OUTPUT_PAUSED");
       case "ResumeRecord": if (!state.paused) return bad(501, "Not paused."); state.paused = false; ok(); return recEvent("OBS_WEBSOCKET_OUTPUT_RESUMED");
       case "CreateRecordChapter":
         if (!state.active) return bad(501, "Recording is not active.");
@@ -116,8 +123,20 @@ export async function startMockObs({ port = 44555, host = "127.0.0.1", password 
         state.scene = requestData.sceneName; state.sceneLog.push(state.scene); ok(); return event("CurrentProgramSceneChanged", { sceneName: state.scene }, 4);
       case "GetSceneList": return ok({ currentProgramSceneName: state.scene, scenes: state.scenes.map((n, i) => ({ sceneName: n, sceneIndex: state.scenes.length - 1 - i })).reverse() });
       case "GetReplayBufferStatus": return ok({ outputActive: state.replay });
-      case "StartReplayBuffer": if (state.replay) return bad(500, "Replay buffer is already active."); state.replay = true; ok(); return event("ReplayBufferStateChanged", { outputActive: true, outputState: "OBS_WEBSOCKET_OUTPUT_STARTED" });
-      case "StopReplayBuffer": if (!state.replay) return bad(501, "Replay buffer is not active."); state.replay = false; ok(); return event("ReplayBufferStateChanged", { outputActive: false, outputState: "OBS_WEBSOCKET_OUTPUT_STOPPED" });
+      case "StartReplayBuffer":
+        if (state.replay) return bad(500, "Replay buffer is already active.");
+        state.replay = true;
+        if (state.active && state.paused) state.warnings.push("replayStart");
+        ok(); event("ReplayBufferStateChanged", { outputActive: false, outputState: "OBS_WEBSOCKET_OUTPUT_STARTING" });
+        return event("ReplayBufferStateChanged", { outputActive: true, outputState: "OBS_WEBSOCKET_OUTPUT_STARTED" });
+      case "StopReplayBuffer": {
+        if (!state.replay || state.replayStopping) return bad(501, "Replay buffer is not active.");
+        // (like OBS: the output stops asynchronously; until STOPPED the buffer still counts as active for the pause warning)
+        state.replayStopping = true; ok(); event("ReplayBufferStateChanged", { outputActive: false, outputState: "OBS_WEBSOCKET_OUTPUT_STOPPING" });
+        const done = () => { state.replay = false; state.replayStopping = false; event("ReplayBufferStateChanged", { outputActive: false, outputState: "OBS_WEBSOCKET_OUTPUT_STOPPED" }); };
+        if (replayStopMs > 0) setTimeout(done, replayStopMs); else done();
+        return;
+      }
       case "SaveReplayBuffer": {
         if (!state.replay) return bad(501, "Replay buffer is not active.");
         const path = `C:/mock/replay-${state.replays.length + 1}.mp4`; state.replays.push(path); ok(); return event("ReplayBufferSaved", { savedReplayPath: path });

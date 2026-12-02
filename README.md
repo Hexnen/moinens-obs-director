@@ -59,6 +59,7 @@ W panelu MG kliknij Start. OBS nagrywa. Potem: Rozdział, Pauza i Wznów, przerw
 - **Bez drgań**: histereza, minimalna długość ujęcia, strefa martwa, wygładzanie, ruch dopiero przy równych klatkach.
 - **Sceny OBS**: przerwa > spektakl > odsłona > walka > eksploracja. Z przerwy, spektaklu i odsłony przełącza od razu, inne zmiany po 1,5 s stabilnego stanu.
 - **Powtórki**: zapis bufora 3 s po pokonaniu, wielkim zniszczeniu albo starciu spektaklu, najwyżej raz na 20 s.
+- **Pauza a bufor powtórek**: przerwa techniczna i przycisk Pauza zatrzymują bufor powtórek przed pauzą nagrania (bez okienka OBS „Nie można zapisać powtórek podczas pauzy nagrywania”) i włączają go po wznowieniu, tylko jeśli działał przed pauzą. Zawartość bufora sprzed pauzy przepada. Pauza gry w Foundry (Spacja) nie rusza nagrania.
 - **Rozdziały**: scena, walka, runda, przerwa, pokaz zniszczeń, spektakl, odsłona i gazeta, cios ze splashu, zmiana klimatu (SoundPads), podsumowanie sesji.
 
 ## Dla innych modułów

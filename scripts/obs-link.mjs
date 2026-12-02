@@ -25,7 +25,7 @@ export class ObsLink {
     this.studio = { present: false, level: null, version: null };
     this.rec = { active: false, paused: false, path: null, changedAt: null };
     this.scene = null;
-    this.replay = { active: false, last: null, savedAt: null };
+    this.replay = { active: false, last: null, savedAt: null, phase: null };
     this.ws = null; this.wsTry = 0; this.wsTimer = 0; this.closed = false;
     this.#password = password ?? "";
     this.listeners = [];
@@ -52,7 +52,9 @@ export class ObsLink {
       }
       const sc = (e) => { this.scene = e?.detail?.name ?? this.scene; this.#changed("scene"); };
       this.win.addEventListener?.("obsSceneChanged", sc); this.listeners.push(["obsSceneChanged", sc]);
-      const rb = { obsReplaybufferStarted: () => { this.replay.active = true; }, obsReplaybufferStopped: () => { this.replay.active = false; },
+      const rb = { obsReplaybufferStarted: () => { this.replay.active = true; this.replay.phase = "STARTED"; },
+        obsReplaybufferStopping: () => { this.replay.phase = "STOPPING"; },
+        obsReplaybufferStopped: () => { this.replay.active = false; this.replay.phase = "STOPPED"; },
         obsReplaybufferSaved: () => { this.replay.savedAt = Date.now(); } };
       for (const [ev, f] of Object.entries(rb)) { const fn = () => { f(); this.#changed("replay"); }; this.win.addEventListener?.(ev, fn); this.listeners.push([ev, fn]); }
       const st = await this.#studioCall("getStatus", 1500);
@@ -117,7 +119,16 @@ export class ObsLink {
       this.rec.changedAt = Date.now(); this.#changed("rec");
     } else if (type === "RecordFileChanged") { this.rec.path = d.newOutputPath ?? this.rec.path; this.#changed("rec"); }
     else if (type === "CurrentProgramSceneChanged") { this.scene = d.sceneName ?? this.scene; this.#changed("scene"); }
-    else if (type === "ReplayBufferStateChanged") { this.replay.active = !!d.outputActive; this.#changed("replay"); }
+    else if (type === "ReplayBufferStateChanged") {
+      // (obs-websocket sends outputActive false already for STARTING / STOPPING: the buffer counts as stopped only on STOPPED, as OBS's own
+      //  "replay buffer active" flag that decides the pause warning is cleared only then)
+      const s = String(d.outputState ?? "").replace(/^OBS_WEBSOCKET_OUTPUT_/, "");
+      this.replay.phase = s || null;
+      if (s === "STARTED") this.replay.active = true;
+      else if (s === "STOPPED") this.replay.active = false;
+      else if (!s) this.replay.active = !!d.outputActive;
+      this.#changed("replay");
+    }
     else if (type === "ReplayBufferSaved") { this.replay.last = d.savedReplayPath ?? this.replay.last; this.replay.savedAt = Date.now(); this.#changed("replay"); }
     else if (type === "ExitStarted") { this.#changed("exit"); }
   }
@@ -151,6 +162,8 @@ export class ObsLink {
   /** The replay buffer: start it (if OBS has one configured) / save it now. { ok, via, why? }; why "replayOff" = the buffer is not running. */
   async startReplay() {
     if (this.replay.active) return { ok: true, via: null, already: true };
+    // (OBS shows a modal "cannot save replays while the recording is paused" when the buffer runs during a pause: never start it then)
+    if (this.rec.active && this.rec.paused) return { ok: false, via: null, why: "recPaused" };
     if (this.useStudio && (this.studio.level ?? 0) >= LEVEL_CONTROL && typeof this.win.obsstudio.startReplayBuffer === "function") {
       try { this.win.obsstudio.startReplayBuffer(); this.replay.active = true; return { ok: true, via: "obsstudio" }; } catch { /* websocket next */ }
     }
@@ -170,6 +183,69 @@ export class ObsLink {
       try { this.win.obsstudio.saveReplayBuffer(); return { ok: true, via: "obsstudio" }; } catch (e) { return { ok: false, via: "obsstudio", why: String(e?.message ?? e) }; }
     }
     return { ok: false, via: null, why: "noObs" };
+  }
+  /**
+   * Stop the replay buffer and wait (at most `waitMs`) until OBS reports it STOPPED: OBS's pause warning looks at that flag, so a pause
+   * sent while the buffer is still stopping would still raise the modal. { ok, via, already?, stopped (the buffer is off now) }.
+   */
+  async stopReplay({ waitMs = 4000 } = {}) {
+    if (!this.replay.active) return { ok: true, via: null, already: true, stopped: true };
+    let r = null;
+    if (this.useStudio && (this.studio.level ?? 0) >= LEVEL_CONTROL && typeof this.win.obsstudio.stopReplayBuffer === "function") {
+      try { this.win.obsstudio.stopReplayBuffer(); r = { ok: true, via: "obsstudio" }; } catch { /* websocket next */ }
+    }
+    if (!r && this.wsReady) {
+      try { await this.ws.request("StopReplayBuffer"); r = { ok: true, via: "websocket" }; }
+      catch (e) {
+        if (/not active/i.test(e.message)) { this.replay.active = false; return { ok: true, via: "websocket", already: true, stopped: true }; }
+        return { ok: false, via: "websocket", why: e.message, code: e.code, stopped: false };
+      }
+    }
+    if (!r) return { ok: false, via: null, why: this.studio.present ? "studioLevel" : "noObs", stopped: false };
+    if (!(await this.#until(() => !this.replay.active, waitMs))) await this.refreshReplay();   // (no event came: ask OBS)
+    return { ...r, stopped: !this.replay.active };
+  }
+  /** Re-read whether the replay buffer runs. */
+  async refreshReplay() {
+    if (this.wsReady) { try { const r = await this.ws.request("GetReplayBufferStatus"); this.replay.active = !!r.outputActive; } catch { /* no buffer configured */ } }
+    else if (this.useStudio) { const st = await this.#studioCall("getStatus", 1500); if (st && typeof st === "object") this.replay.active = !!st.replaybuffer; }
+    return this.replay.active;
+  }
+  /** Resolves true as soon as `fn()` holds (checked every 50 ms), false after `ms`. */
+  async #until(fn, ms) {
+    const t0 = Date.now();
+    while (!fn()) { if (Date.now() - t0 >= ms) return false; await new Promise((res) => this.timers.setTimeout(res, 50)); }
+    return true;
+  }
+
+  /**
+   * P10 / D245: pause the recording WITHOUT OBS's modal "cannot save replays while the recording is paused" (one per pause, they pile
+   * up and block closing OBS). A running replay buffer is stopped first (its content is lost: accepted by the owner), then the
+   * recording pauses. -> { rec: the pause result, replayWasOn, replay: the stop result or null }. The caller remembers `replayWasOn`
+   * (across a reload) and passes it to resumeQuiet().
+   */
+  async pauseQuiet() {
+    const replayWasOn = !!this.replay.active;
+    const replay = replayWasOn ? await this.stopReplay() : null;
+    const rec = await this.pause();
+    // (obsstudio's pause returns before OBS pauses: wait for the state, so a quick resume cannot read a stale "running" and skip a step)
+    if (rec.ok && !(await this.#until(() => this.rec.paused, 2000))) await this.refresh();
+    return { rec, replayWasOn, replay };
+  }
+  /**
+   * Resume the recording; when `restartReplay` (the buffer ran before the pause) start the buffer again, but only once OBS reports the
+   * recording active and not paused (at most `waitMs`). -> { rec, replay: the start result | { ok: false, why } | null }.
+   */
+  async resumeQuiet({ restartReplay = false, waitMs = 4000 } = {}) {
+    const rec = await this.resume();
+    return { rec, replay: restartReplay ? await this.replayAfterResume({ waitMs }) : null };
+  }
+  /** Start the replay buffer again after a pause, once the recording runs (not paused). { ok, why: "recNotRunning" when it does not }. */
+  async replayAfterResume({ waitMs = 4000 } = {}) {
+    const running = () => this.rec.active && !this.rec.paused;
+    if (!(await this.#until(running, waitMs))) await this.refresh();
+    if (!running()) return { ok: false, via: null, why: "recNotRunning" };
+    return this.startReplay();
   }
   /** OBS's scene names (for the GM's settings check), or null when OBS cannot tell. */
   async sceneNames() {
