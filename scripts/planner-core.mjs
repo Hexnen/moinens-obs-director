@@ -266,9 +266,12 @@ export class Planner {
   }
 
   centreOfTokens(ids) { const b = boxOf(ids.map((id) => this.tokens.get(id)).filter(Boolean)); return b ? centreOf(b) : null; }
-  /** A subject's box now (tokens move: their current positions; a fixed place otherwise). Only VISIBLE tokens are framed. */
-  boxOf(s) {
-    const toks = (s.tokens ?? []).map((id) => this.tokens.get(id)).filter((t) => t?.visible);
+  /**
+   * A subject's box now (tokens move: their current positions; a fixed place otherwise). Only VISIBLE tokens are framed. `live(id)`
+   * (optional) -> {x, y} gives a token's position now instead of the model's (refreshed once per tick).
+   */
+  boxOf(s, live = null) {
+    const toks = (s.tokens ?? []).map((id) => { const t = this.tokens.get(id); if (!t?.visible) return null; const p = live?.(id); return p ? { ...t, x: p.x, y: p.y } : t; }).filter(Boolean);
     const items = toks.slice();
     if (s.place) items.push({ x: s.place.x0, y: s.place.y0 }, { x: s.place.x1, y: s.place.y1 });
     if (s.from && toks.length && (this.clock ?? 0) < s.from.until) items.push({ x: s.from.x, y: s.from.y });
@@ -439,6 +442,20 @@ export class Planner {
     if (!box) return null;
     const t = frame(box, view, this.o, this.cur.type === "impact" ? "focus" : this.cur.type, false);
     return { x: Math.round(t.x), y: Math.round(t.y), scale: +t.scale.toFixed(4) };
+  }
+
+  /**
+   * The subject of the shot now, for a focus that follows the action (moinens-map-parallax `api.subject`: the Kamera's virtual cursor
+   * and tilt-shift): { key, x, y (the centre of what is framed), w, h (its size), tokens (the visible ones) } in scene px, or null.
+   * `live(id)` as in boxOf. Held (a take-over owns the screen): null.
+   */
+  focusSubject(live = null) {
+    if (!this.cur || this.isHeld(this.clock ?? 0)) return null;
+    const s = this.subjects.get(this.cur.key) ?? this.baselines(this.clock ?? 0).find((b) => b.key === this.cur.key);
+    const box = s ? this.boxOf(s, live) : null;
+    if (!box) return null;
+    const c = centreOf(box);
+    return { key: this.cur.key, x: c.x, y: c.y, w: box.x1 - box.x0, h: box.y1 - box.y0, tokens: (s.tokens ?? []).filter((id) => this.tokens.get(id)?.visible) };
   }
 
   /** A slow drift (the idle shot, or a shot static for too long): a few % of the view across the subject, back and forth. */

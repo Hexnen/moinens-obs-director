@@ -255,3 +255,37 @@ test("the view stays on the map: a target near the scene edge is clamped inside 
   assert.equal(p.cur.kind, "ping");
   assert.ok(r.x0 >= -1 && r.y1 <= 6001, `view inside the scene: ${JSON.stringify(r)}`);
 });
+
+test("focusSubject: the shot's subject for the Kamera's virtual cursor (centre, size, visible tokens, live positions, null when held)", () => {
+  const p = table(), v = V();
+  assert.equal(p.focusSubject(), null, "no shot yet");
+  run(p, v, 0, 400);
+  run(p, v, 600, 3800, { 600: (t) => p.note({ kind: "attack", tokens: ["a", "n1", "hid"], weight: 1 }, t) });
+  assert.equal(p.cur.kind, "attack");
+  const s = p.focusSubject();
+  assert.equal(s.key, p.cur.key);
+  assert.deepEqual(s.tokens, ["a", "n1"], "only the visible tokens");
+  // the box of a (1000, 1000) and n1 (2600, 1400), each one grid square
+  assert.equal(s.x, 1800); assert.equal(s.y, 1200); assert.equal(s.w, 1700); assert.equal(s.h, 500);
+  // live positions (a token walking between the planner's ticks)
+  const l = p.focusSubject((id) => (id === "a" ? { x: 1200, y: 1000 } : null));
+  assert.equal(l.x, 1900); assert.equal(l.w, 1500);
+  // a ping: a point, no tokens
+  run(p, v, 4000, 7000, { 4000: (t) => p.note({ kind: "ping", x: 3000, y: 2000, weight: 1 }, t) });
+  assert.equal(p.cur.kind, "ping");
+  assert.deepEqual(p.focusSubject(), { key: p.cur.key, x: 3000, y: 2000, w: 0, h: 0, tokens: [] });
+  // a hold (the maps director's take-over): no subject; released: back
+  p.hold(Infinity, "director");
+  assert.equal(p.focusSubject(), null);
+  p.release(7200);
+  assert.equal(p.focusSubject().key, p.cur.key);
+});
+
+test("focusSubject: a baseline shot (the party, wide) is a subject too", () => {
+  const p = table(), v = V();
+  run(p, v, 0, 400);
+  assert.equal(p.cur.kind, "party");
+  const s = p.focusSubject();
+  assert.equal(s.key, "party"); assert.deepEqual(s.tokens.sort(), ["a", "b", "c"]);
+  assert.equal(s.x, 1500); assert.equal(s.y, 1050);
+});

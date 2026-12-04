@@ -60,6 +60,7 @@ W panelu MG kliknij Start. OBS nagrywa. Potem: Rozdział, Pauza i Wznów, przerw
 - **Sceny OBS**: przerwa > spektakl > odsłona > walka > eksploracja. Z przerwy, spektaklu i odsłony przełącza od razu, inne zmiany po 1,5 s stabilnego stanu.
 - **Powtórki**: zapis bufora 3 s po pokonaniu, wielkim zniszczeniu albo starciu spektaklu, najwyżej raz na 20 s.
 - **Pauza a bufor powtórek**: przerwa techniczna i przycisk Pauza zatrzymują bufor powtórek przed pauzą nagrania (bez okienka OBS „Nie można zapisać powtórek podczas pauzy nagrywania”) i włączają go po wznowieniu, tylko jeśli działał przed pauzą. Zawartość bufora sprzed pauzy przepada. Pauza gry w Foundry (Spacja) nie rusza nagrania.
+- **Wirtualny kursor** (z moinens-map-parallax w wersji z `api.subject`): Kamera nie ma myszy, więc jej kursor jest niewidzialną „ręką”, która płynnie jedzie do bohatera bieżącego ujęcia i trzyma się go. Światło kursora (relief, cienie, faktura) oświetla akcję, a tilt-shift w presetach Kursor i Token ustawia ostrość na bohaterze ujęcia i na jego wysokości. Gdy planista ustępuje (ujęcie reżysera, pokaz), ręka wraca na środek ekranu. Nic nie jest rysowane, a kursor widziany przez innych graczy się nie zmienia.
 - **Rozdziały**: scena, walka, runda, przerwa, pokaz zniszczeń, spektakl, odsłona i gazeta, cios ze splashu, zmiana klimatu (SoundPads), podsumowanie sesji.
 
 ## Dla innych modułów

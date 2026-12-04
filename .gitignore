@@ -3,3 +3,4 @@ dev/videos/
 *.mp4
 node_modules/
 dev/out/
+dev/shots/

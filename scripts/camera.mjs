@@ -10,7 +10,7 @@ import { mapTactics, chatKind, parseUuid, soundscapeStarts, voiceEntries, mapPix
 import { sceneState, SceneSwitcher, ReplayPlanner, AutoRec } from "./broadcast-core.mjs";
 
 const TICK_MS = 200, STATUS_MS = 3000, BROADCAST_MS = 500;
-const TH = "moinens-talking-heads", MAPS = "moinen-maps";
+const TH = "moinens-talking-heads", MAPS = "moinen-maps", MPX = "moinens-map-parallax";
 const LS_LOG = `${MODULE_ID}.openLog`, LS_BREAK = `${MODULE_ID}.pausedByBreak`, LS_AUTO = `${MODULE_ID}.autoDisarmed`;
 const BREAK = "moinens-technical-break";
 
@@ -55,6 +55,7 @@ export async function startCamera() {
   unlockAudio();
   await afterReload();
   useMaps();
+  useParallax();
   if (lsGet(LS_AUTO)) auto.armed = false;
   try { thStage = game.settings.get(TH, "stage"); } catch { thStage = null; }
   try { canvas.app?.ticker?.add?.(() => { frameMs.push(canvas.app.ticker.deltaMS); if (frameMs.length > 4) frameMs.shift(); }); } catch { /* no ticker */ }
@@ -122,7 +123,8 @@ function yieldReason() {
 
 function tick() {
   try {
-    if (!S("plannerOn") || !canvas?.ready) return;
+    planning = !!S("plannerOn") && !!canvas?.ready;
+    if (!planning) return;
     planner.setTokens(tokensModel());
     const why = yieldReason();
     if (why) { pendingMove = null; if (hold.reason !== why) { hold.reason = why; planner.hold(Infinity, why); add("hold", { why }); } return; }
@@ -489,6 +491,22 @@ function useMaps() {
   return (bc.maps = out);
 }
 
+/**
+ * moinens-map-parallax (when present, a version with `api.subject`): the Kamera has no mouse, so its pointer there is virtual - a hand
+ * that moves to the subject of the planner's shot (the cursor light lights the action, the tilt-shift's Cursor / Token presets focus on
+ * it). Read once per frame there; null (planner off, a hold: the maps director or a show owns the screen) = the screen centre.
+ */
+let planning = false;
+const liveToken = (id) => { const t = canvas.tokens?.get(id); return t && !t.destroyed ? { x: t.x + t.w / 2, y: t.y + t.h / 2 } : null; };
+function useParallax() {
+  const api = game.modules.get(MPX)?.active ? game.modules.get(MPX).api : null;
+  bc.parallax = false;
+  if (typeof api?.subject !== "function") return false;
+  try { bc.parallax = !!api.subject(() => (planning && !hold.reason && canvas?.ready ? planner.focusSubject(liveToken) : null), MODULE_ID); }
+  catch (e) { console.warn(`${MODULE_ID} | parallax subject`, e); }
+  return bc.parallax;
+}
+
 /* ------------------------------------------------------------------ technical break */
 
 function breakActive() {
@@ -649,7 +667,7 @@ export function statusNow() {
     shot: planner.cur ? { type: planner.cur.type, kind: planner.cur.kind, tokens: planner.cur.tokens } : null,
     hold: hold.reason, pinned: planner.override ? planner.override.type : null, plannerOn: !!S("plannerOn"),
     state: bc.state, obsScene: ls?.scene ?? null, scenePin: scenes.pin, sceneErr: bc.sceneErr, replay: bc.lastReplay, replayOn: !!ls?.replay?.active,
-    auto: S("autoRec") ?? "off", maps: bc.maps ?? null
+    auto: S("autoRec") ?? "off", maps: bc.maps ?? null, parallax: !!bc.parallax
   };
 }
 function sendStatus(force = false) {
