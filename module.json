@@ -68,9 +68,9 @@
         "reason": "Odsłony i przejścia scen: trzymanie kamery, scena OBS, rozdział."
       },
       {
-        "id": "tabletop-audio-soundpads",
+        "id": "moinens-soundpad",
         "type": "module",
-        "reason": "Zmiana klimatu (soundscape) jako rozdział."
+        "reason": "Zmiana klimatu (soundscape) jako rozdział (dawniej tabletop-audio-soundpads, nadal rozpoznawany)."
       },
       {
         "id": "gm-console",

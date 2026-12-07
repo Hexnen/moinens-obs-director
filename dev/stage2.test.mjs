@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Planner, optionsFor, DEFAULTS, viewRect } from "../scripts/planner-core.mjs";
-import { mapTactics, soundscapeStarts, voiceEntries, mapPixelVfx, PADS } from "../scripts/signals-core.mjs";
+import { mapTactics, soundscapeStarts, voiceEntries, mapPixelVfx, PADS, PADS_OLD, padsFlag } from "../scripts/signals-core.mjs";
 import { sceneState, sceneFor, SceneSwitcher, ReplayPlanner, AutoRec } from "../scripts/broadcast-core.mjs";
 
 const G = 100;
@@ -215,6 +215,11 @@ test("soundpads: only a soundscape switched ON counts (not Stop All, not a posit
   assert.deepEqual(soundscapeStarts([{ _id: "s1", pausedTime: 12.5 }], get), [], "position saver");
   assert.deepEqual(soundscapeStarts([{ _id: "s2", playing: true }], get), [], "music is not a soundscape");
   assert.deepEqual(soundscapeStarts(undefined, get), []);
+  // sounds made before SoundPad's 1.0.0 rename carry the old flag scope; the new scope wins when both are there
+  const old = { o1: { name: "Stara burza", flags: { [PADS_OLD]: { type: "soundscape" } } }, o2: { name: "Mieszana", flags: { [PADS_OLD]: { type: "soundscape" }, [PADS]: { type: "music" } } } };
+  assert.deepEqual(soundscapeStarts([{ _id: "o1", playing: true }, { _id: "o2", playing: true }], (id) => old[id] ?? null), ["Stara burza"]);
+  assert.equal(padsFlag({ flags: { [PADS_OLD]: { managed: true } } }, "managed"), true);
+  assert.equal(padsFlag(null, "managed"), undefined);
 });
 
 test("talking-heads voice: entry ids resolve through the stage; old shapes still work", () => {

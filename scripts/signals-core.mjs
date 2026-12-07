@@ -53,17 +53,24 @@ export function chatKind({ rolls = 0, ic = false, skill = false } = {}) {
 }
 
 /**
- * tabletop-audio-soundpads: a soundscape that starts playing. `sounds` = the `changes.sounds` of an updatePlaylist (each { _id, playing? }),
+ * Moinen's SoundPad (moinens-soundpad; before its 1.0.0 tabletop-audio-soundpads): a soundscape that starts playing. `sounds` = the `changes.sounds` of an updatePlaylist (each { _id, playing? }),
  * `get(id)` -> the PlaylistSound ({ name, flags }) or null. Returns the names of soundscapes switched ON in this change (Stop All, a
  * stop, a volume / position save never count: only `playing: true` of a sound flagged type "soundscape").
  */
-export const PADS = "tabletop-audio-soundpads";
+export const PADS = "moinens-soundpad";
+/** SoundPad's id before its 1.0.0 rename: the sounds and the live-mix playlist it made keep their flags under it. */
+export const PADS_OLD = "tabletop-audio-soundpads";
+/** One SoundPad flag of a document: the new flag scope first, the old one as fallback (SoundPad reads its flags the same way). */
+export function padsFlag(doc, key) {
+  const v = doc?.flags?.[PADS]?.[key];
+  return v !== undefined ? v : doc?.flags?.[PADS_OLD]?.[key];
+}
 export function soundscapeStarts(sounds, get) {
   const out = [];
   for (const ch of Array.isArray(sounds) ? sounds : []) {
     if (ch?.playing !== true || typeof ch._id !== "string") continue;
     const snd = get(ch._id);
-    if (snd?.flags?.[PADS]?.type === "soundscape") out.push(String(snd.name ?? "").trim() || "?");
+    if (padsFlag(snd, "type") === "soundscape") out.push(String(snd.name ?? "").trim() || "?");
   }
   return out;
 }

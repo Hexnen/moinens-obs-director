@@ -6,7 +6,7 @@ import { MODULE_ID, CHANNEL, S, T, isCameraUser } from "./shared.mjs";
 import { Planner, optionsFor, KIND_W } from "./planner-core.mjs";
 import { ObsLink } from "./obs-link.mjs";
 import { EventLog } from "./eventlog.mjs";
-import { mapTactics, chatKind, parseUuid, soundscapeStarts, voiceEntries, mapPixelVfx, PADS } from "./signals-core.mjs";
+import { mapTactics, chatKind, parseUuid, soundscapeStarts, voiceEntries, mapPixelVfx, padsFlag } from "./signals-core.mjs";
 import { sceneState, SceneSwitcher, ReplayPlanner, AutoRec } from "./broadcast-core.mjs";
 
 const TICK_MS = 200, STATUS_MS = 3000, BROADCAST_MS = 500;
@@ -329,9 +329,9 @@ function wire() {
     const p = eff?.source?.center ?? eff?.position ?? null;
     if (p && Number.isFinite(p.x) && Number.isFinite(p.y) && visibleAt(p.x, p.y)) sig({ kind: "vfx", x: p.x, y: p.y, weight: 0.8 }, false);
   });
-  // tabletop-audio-soundpads: a new soundscape is a new mood -> a chapter (Stop All, stops, volume / position saves are not)
+  // Moinen's SoundPad (either id): a new soundscape is a new mood -> a chapter (Stop All, stops, volume / position saves are not)
   Hooks.on("updatePlaylist", (pl, ch) => {
-    if (!pl?.flags?.[PADS]?.managed || !Array.isArray(ch?.sounds)) return;
+    if (!padsFlag(pl, "managed") || !Array.isArray(ch?.sounds)) return;
     for (const name of soundscapeStarts(ch.sounds, (id) => pl.sounds?.get(id))) {
       if (log.open) add("soundscape", { name });
       chapter(T("Ch.soundscape", { name }), 30000);
