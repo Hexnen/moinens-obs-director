@@ -1,70 +1,87 @@
 # Moinen's OBS Director
 
-Nagrywanie gry Foundry VTT (v13-v14) przez OBS Studio z osobnego klienta „Kamera”. Kamera to zwykły użytkownik-gracz, więc nagranie pokazuje tylko to, co widzą gracze. Kamera sama wybiera kadr, w walce i poza nią. Moduł steruje OBS: start, stop, pauza, rozdziały, sceny według stanu gry i zapis powtórek.
+[![Foundry VTT v13-v14](https://img.shields.io/badge/Foundry_VTT-v13--v14-f06a2f)](https://foundryvtt.com)
+[![Latest release](https://img.shields.io/github/v/release/Hexnen/moinens-obs-director?label=release)](https://github.com/Hexnen/moinens-obs-director/releases/latest)
 
-- **Kamera** (gracz wskazany przez MG): interfejs ukryty, planer ujęć, połączenie z OBS, dziennik zdarzeń.
-- **MG**: panel „Nagrywanie (OBS)” (kontrolki tokenów, ikona kamery), API dla makr, makra do tabletu gm-console. Przeglądarka MG nigdy nie łączy się z OBS.
-- **Pozostali gracze**: nic się u nich nie zmienia.
+Record your Foundry VTT sessions with OBS Studio from a separate **Kamera** client: an ordinary player account that runs
+in an OBS Browser Source, hides the interface and frames the action by itself, in combat and out of it. The GM starts,
+pauses and stops the recording from Foundry; the module switches OBS scenes by game state, adds chapters and saves
+replays of the big moments.
 
-## Ustawienie (krok po kroku)
+![The Recording (OBS) panel](docs/images/panel.webp)
+<sub>The GM's Recording (OBS) panel: who the Kamera is, its connection, the recording state and the camera commands.</sub>
 
-### 1. OBS (raz)
+## Features
 
-1. **Narzędzia → Ustawienia serwera WebSocket**: włącz serwer, port `4455`, uwierzytelnianie włączone. Skopiuj hasło.
-2. **Ustawienia → Wyjście → Nagrywanie**:
-   - format **Hybrid MP4** (domyślny od OBS 32). Rozdziały działają tylko w tym formacie. Przy innym formacie są tylko w dzienniku JSON.
-   - koder NVENC H.264 (albo HEVC), 1080p, 30 lub 60 kl./s.
-3. Opcjonalnie **Ustawienia → Wyjście → Bufor powtórek**: włącz i ustaw długość (np. 30 s). Bez tego powtórki się nie zapisują, a reszta działa.
-4. **Scena** (np. „Kamera”) ze źródłem **Przeglądarka** (Browser Source):
-   - URL: adres Foundry z `/join` (np. `https://foundry.snieg.ovh/join`); szerokość 1920, wysokość 1080;
-   - zaloguj Kamerę raz przez przycisk **„Interakcja”** (Interact);
-   - **Uprawnienia strony** (Page permissions): **Pełny dostęp do OBS** (poziom 5). Wtedy start, stop i pauza działają bez hasła;
-   - **Steruj dźwiękiem przez OBS** (Control audio via OBS): włączone. Dźwięk gry pochodzi z Kamery;
-   - **Wyłącz źródło, gdy niewidoczne** i **Odśwież przeglądarkę, gdy scena staje się aktywna**: wyłączone.
-5. Opcjonalnie: osobne sceny na stany gry, np. „Walka”, „Spektakl”, „Odsłona”, „Przerwa”. Każda zawiera to samo źródło przeglądarki (dodaj je jako odwołanie, nie kopię) plus własne nakładki.
-6. Dźwięk: nie nagrywaj całego „Dźwięku pulpitu”, bo karta MG gra tę samą muzykę. Discord (jeśli gracze się zgodzą) dodaj jako osobne źródło: przechwytywanie dźwięku aplikacji.
+| | |
+|---|---|
+| **Kamera client** | A player account records, so the video shows only what players may see |
+| **Shot planner** | Follows moves, groups, speakers, rolls, pings, doors and effects; in combat the active combatant and attacker-target pairs |
+| **Calm camera** | Hysteresis, minimum shot length, dead zone and smoothing, so the frame does not jitter |
+| **OBS control** | Start, stop, pause, chapters, through `window.obsstudio` or obs-websocket v5 |
+| **Scenes by state** | Exploration, combat, spectacle, reveal and break can each have their own OBS scene |
+| **Replays** | Saves the replay buffer 3 s after a takedown, a big destruction or a spectacle clash (at most once per 20 s) |
+| **Automatic recording** | Off, when a GM and a player are online, or from the first combat |
+| **Event log** | Every recording gets a JSON log of chapters and events, saved by the GM into the Foundry data |
 
-### 2. Foundry: MG
+## How it works
 
-1. Włącz moduł w świecie. W panelu „Nagrywanie (OBS)” wybierz gracza (albo „nowy użytkownik Kamera”) i kliknij ikonę ustawienia. Kamera dostaje flagę i uprawnienia Obserwatora na postaciach graczy.
-2. **Ustawienia modułu (świat)**:
-   - styl kamery;
-   - pauza na przerwę techniczną;
-   - rozdziały;
-   - **automatyczne nagrywanie**: wyłączone / gracze przy stole / pierwsza walka;
-   - **sceny OBS według stanu**: włącz i wpisz dokładne nazwy scen z OBS. Puste pole oznacza scenę stanu niżej na liście;
-   - **powtórki przy wielkich chwilach** i **włączaj bufor powtórek**.
-3. Lock View: nie blokuj Kamery. Hot Pan: nie włączaj podczas nagrania.
-4. Tablet: w panelu kliknij **Makra**. Powstaje folder „OBS-reżyser” z makrami: Start, Stop, Pauza/Wznów, Rozdział, Powtórka, Szeroko, Śledź zaznaczone, Cięcie, Auto. W gm-console dodaj je do tablicy jako kafelki.
+![Diagram: GM, Kamera client and OBS](docs/images/how-it-works.webp)
+<sub>The GM's browser never connects to OBS. Commands go to the Kamera client, which talks to OBS on the recording PC.</sub>
 
-### 3. Foundry: klient Kamery (raz)
+The Kamera yields to other modules' shots when they run: Moinen's Maps director shots and destruction show,
+Talking Heads spectacles, Sketch Reveal reveals and Invincible Plus Ultra's splash. With Moinen's Map Parallax its
+invisible "virtual cursor" follows the subject of the current shot, so cursor light and tilt-shift focus on the action.
 
-1. W źródle przeglądarki OBS („Interakcja”) otwórz adres gry z `?obsdUi` na końcu. Interfejs będzie wtedy widoczny.
-2. Ustawienia modułu (klient):
-   - **Połączenie z OBS** = Automatycznie;
-   - **adres** `ws://127.0.0.1:4455`;
-   - **hasło** z kroku 1.1. Hasło zostaje tylko w tej przeglądarce.
-3. Dice So Nice: pokazuj rzuty innych graczy.
-4. Usuń `?obsdUi` z adresu i przeładuj.
+## Settings
 
-### 4. Próba
+![The module settings](docs/images/settings.webp)
+<sub>World settings, set by the GM. The Kamera's OBS connection (address and password) is a client setting of that browser and is not shown here.</sub>
 
-W panelu MG kliknij Start. OBS nagrywa. Potem: Rozdział, Pauza i Wznów, przerwa techniczna (nagranie stoi), Stop. Wynik: plik `.mp4` z rozdziałami oraz dziennik `obs-director-logs/<id>.events.json` w danych Foundry. W OBS → Statystyki sprawdź pominięte klatki.
+## Installation
 
-## Co Kamera robi sama
+In Foundry: **Add-on Modules → Install Module**, paste this manifest URL and click **Install**:
 
-- **Śledzi akcję także bez walki**: ruch (start i cel w kadrze), grupy, spotkania, mówiący (czat IC, talking-heads, Discord), rzuty, znaczniki, drzwi, moce pixel-vfx.
-- **W walce**: aktywny walczący, para atakujący–cel, uderzenie z najazdem przy pokonaniu, pod koniec spokojnej tury lekkie przesunięcie ku następnemu.
-- **Ustępuje** ujęciom reżysera moinen-maps, pokazowi zniszczeń, spektaklom talking-heads, odsłonom sketch-reveal i splashowi plus-ultra.
-- **Bez drgań**: histereza, minimalna długość ujęcia, strefa martwa, wygładzanie, ruch dopiero przy równych klatkach.
-- **Sceny OBS**: przerwa > spektakl > odsłona > walka > eksploracja. Z przerwy, spektaklu i odsłony przełącza od razu, inne zmiany po 1,5 s stabilnego stanu.
-- **Powtórki**: zapis bufora 3 s po pokonaniu, wielkim zniszczeniu albo starciu spektaklu, najwyżej raz na 20 s.
-- **Pauza a bufor powtórek**: przerwa techniczna i przycisk Pauza zatrzymują bufor powtórek przed pauzą nagrania (bez okienka OBS „Nie można zapisać powtórek podczas pauzy nagrywania”) i włączają go po wznowieniu, tylko jeśli działał przed pauzą. Zawartość bufora sprzed pauzy przepada. Pauza gry w Foundry (Spacja) nie rusza nagrania.
-- **Wirtualny kursor** (z moinens-map-parallax w wersji z `api.subject`): Kamera nie ma myszy, więc jej kursor jest niewidzialną „ręką”, która płynnie jedzie do bohatera bieżącego ujęcia i trzyma się go. Światło kursora (relief, cienie, faktura) oświetla akcję, a tilt-shift w presetach Kursor i Token ustawia ostrość na bohaterze ujęcia i na jego wysokości. Gdy planista ustępuje (ujęcie reżysera, pokaz), ręka wraca na środek ekranu. Nic nie jest rysowane, a kursor widziany przez innych graczy się nie zmienia.
-- **Rozdziały**: scena, walka, runda, przerwa, pokaz zniszczeń, spektakl, odsłona i gazeta, cios ze splashu, zmiana klimatu (SoundPads), podsumowanie sesji.
+```
+https://github.com/Hexnen/moinens-obs-director/releases/latest/download/module.json
+```
 
-## Dla innych modułów
+Then enable **Moinen's OBS Director** in your world.
 
-`game.modules.get("moinens-obs-director")?.api?.isCamera(user, purpose)`: znacznik „ten użytkownik to Kamera (widz, nie gracz przy stole)”. Jest dostępny od `init`. Gdy moduł jest wyłączony, zwraca `false`. Szczegóły: `dev/decisions.md`.
+**Requirements**
 
-Test bez OBS: `node dev/run-all.mjs` (atrapa obs-websocket w `dev/mock-obs.mjs`).
+- Foundry VTT **v13** or **v14**.
+- OBS Studio with obs-websocket v5 (built in since OBS 28). Chapters need the **Hybrid MP4** format (obs-websocket 5.5+);
+  without it they are only in the JSON log.
+- A spare player account for the Kamera (the panel can create one).
+- Optional: Moinen's Maps, Moinen's Technical Break, Invincible Plus Ultra, Moinen's Talking Heads, Moinen's Pixel VFX,
+  Sketch Reveal, Moinen's SoundPad and GM Console add shots, chapters and states (see module.json).
+
+## Getting started
+
+1. **OBS:** enable the WebSocket server (Tools → WebSocket Server Settings). Add a Browser Source at 1920 x 1080 with
+   your Foundry `/join` URL, page permission **Full access to OBS**, and **Control audio via OBS** on.
+2. **GM:** open **Recording (OBS)** in the token controls, pick a player (or "new user Kamera") and press the setup
+   button. The Kamera gets Observer on the player characters.
+3. **Kamera, once:** in the Browser Source (Interact), open the game with `?obsdUi` at the end, log in as the Kamera,
+   set **OBS connection** to Automatic and enter the obs-websocket address and password. Remove `?obsdUi` and reload.
+4. **GM:** press **Start**. Try **Chapter**, **Pause**, **Resume**, then **Stop**. You get an `.mp4` with chapters and
+   `obs-director-logs/<id>.events.json` in the Foundry data.
+
+The full step-by-step setup (in Polish) is in [docs/REFERENCE.md](docs/REFERENCE.md).
+
+## Privacy
+
+The obs-websocket password is a client setting of the Kamera's browser and is never stored in the world. Only the
+Kamera connects to OBS; the GM's and other players' browsers never do.
+
+## For module developers
+
+`game.modules.get("moinens-obs-director")?.api?.isCamera(user, purpose)` tells other modules that a user is the Kamera
+(a viewer, not a player at the table); it is available from `init` and returns `false` when the module is off. The API
+also has the panel's commands (start, stop, chapter, wide, follow, cut). Design notes: `dev/decisions.md`. Tests
+without OBS: `node dev/run-all.mjs` (uses a mock obs-websocket). Interface languages: English and Polish.
+
+## Credits
+
+Made by Hexnen. Bugs and ideas: [issues](https://github.com/Hexnen/moinens-obs-director/issues).
