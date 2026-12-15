@@ -16,7 +16,7 @@ Nagrywanie gry Foundry VTT (v13-v14) przez OBS Studio z osobnego klienta „Kame
    - koder NVENC H.264 (albo HEVC), 1080p, 30 lub 60 kl./s.
 3. Opcjonalnie **Ustawienia → Wyjście → Bufor powtórek**: włącz i ustaw długość (np. 30 s). Bez tego powtórki się nie zapisują, a reszta działa.
 4. **Scena** (np. „Kamera”) ze źródłem **Przeglądarka** (Browser Source):
-   - URL: adres Foundry z `/join` (np. `https://foundry.snieg.ovh/join`); szerokość 1920, wysokość 1080;
+   - URL: adres Foundry z `/join` (np. `https://twoj-serwer.example/join`); szerokość 1920, wysokość 1080;
    - zaloguj Kamerę raz przez przycisk **„Interakcja”** (Interact);
    - **Uprawnienia strony** (Page permissions): **Pełny dostęp do OBS** (poziom 5). Wtedy start, stop i pauza działają bez hasła;
    - **Steruj dźwiękiem przez OBS** (Control audio via OBS): włączone. Dźwięk gry pochodzi z Kamery;

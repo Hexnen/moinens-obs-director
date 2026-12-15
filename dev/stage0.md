@@ -43,7 +43,7 @@ Zastrzeżenia (czego ten pomiar NIE mówi):
 - To headless Chrome, nie **CEF w OBS Browser Source** [N] i nie widoczne okno Chrome z Window Capture [N]. CEF bywa wolniejszy (research §2.4).
 - `requestAnimationFrame` mierzy tempo strony, nie koszt kompozycji ani kodowania NVENC. Bez nagrywania OBS [N].
 - Sceny bez pokazu zniszczeń, ognia, parallaxy i pixel-vfx w trakcie [N]; „street” to kopia bez aktywnych warstw zniszczeń w czasie pomiaru.
-- Pomiar na lane, nie na `foundry.snieg.ovh` (sieć, Cloudflare) [N].
+- Pomiar na lane, nie na `twoj-serwer.example` (sieć, Cloudflare) [N].
 
 ## 2. Czy gracz z prawami Obserwatora widzi to, co zakłada raport [Z]
 
@@ -69,7 +69,7 @@ postawione na „The Warehouse” (widzenie tokenów włączone, ciemność 0,9,
 ## 4. Czego nie sprawdzono (wymaga OBS właściciela)
 
 1. Wydajność Kamery jako **OBS Browser Source** (CEF) vs okno Chrome, z nagrywaniem NVENC (fps, 1% low, VRAM, RAM). Decyzja A/B (D?2).
-2. Czy CEF w OBS pozwala stronie `https://foundry.snieg.ovh` otworzyć `ws://127.0.0.1:4455` (Local Network Access bez okna pytania).
+2. Czy CEF w OBS pozwala stronie `https://twoj-serwer.example` otworzyć `ws://127.0.0.1:4455` (Local Network Access bez okna pytania).
 3. Czy `window.obsstudio` jest dostępne i czy `getControlLevel()` zwraca 5 przy „Page permissions: Full access”.
 4. Rozdział Hybrid MP4 z `CreateRecordChapter` (OBS 30.2+, websocket 5.5+), widoczny w odtwarzaczu po zamknięciu pliku.
 5. Logowanie Kamery w Browser Source (okno „Interact”) i zapamiętanie sesji.
@@ -80,7 +80,7 @@ postawione na „The Warehouse” (widzenie tokenów włączone, ciemność 0,9,
 1. Narzędzia -> Ustawienia serwera WebSocket: włączyć serwer, port 4455, uwierzytelnianie włączone, skopiować hasło (moduł go nie wyświetla).
 2. Ustawienia -> Wyjście -> Nagrywanie: format **Hybrid MP4** (domyślny od OBS 32) - inaczej rozdziały trafiają tylko do dziennika JSON. Koder NVENC H.264 (lub HEVC), 1080p, 30 lub 60 fps (D?13).
 3. Nowa scena (np. „Foundry Kamera”) ze źródłem **Browser** (Browser Source):
-   - URL: `https://foundry.snieg.ovh/join` (raz zalogować się jako „Kamera” przez przycisk „Interact”), szerokość 1920, wysokość 1080;
+   - URL: `https://twoj-serwer.example/join` (raz zalogować się jako „Kamera” przez przycisk „Interact”), szerokość 1920, wysokość 1080;
    - „Page permissions”: **Full access to OBS (level 5)** (start/stop/pauza bez hasła);
    - „Control audio via OBS”: włączone (dźwięk gry z Kamery);
    - „Shutdown source when not visible” i „Refresh browser when scene becomes active”: wyłączone.
@@ -100,7 +100,7 @@ Bez Foundry: nie łączono się z żadnym Foundry, strona testowa była lokalna.
 
 - **OBS 32.0.1** (`C:\Program Files\obs-studio`), **obs-websocket 5.6.3** (rpc 1), **obs-browser 2.26.2**, CEF = **Chromium 127.0.6533.120** (z `navigator.userAgent` w Browser Source). [Z]
 - **Nowy profil „Foundry Kamera”** (`basic\profiles\Foundry Kamera\basic.ini`): tryb Simple; nagrywanie do `D:/NAGRANIA/Foundry Kamera tests` (nowy podfolder ścieżki z profilu RPG `D:/NAGRANIA`); format **Hybrid MP4** (`RecFormat2=hybrid_mp4`); koder jak w RPG: **NVENC HEVC** (`nvenc_hevc`, jakość „Small”, AAC 160); wideo **1920x1080 -> 1920x1080, 30 fps** (D?13); 48 kHz stereo. Bez `service.json` (klucz strumienia nie kopiowany).
-- **Nowa kolekcja scen „Foundry Kamera”** (`basic\scenes\Foundry_Kamera.json`): scena „Foundry Kamera” z jednym źródłem Browser „Foundry Kamera (Browser)”: URL `https://foundry.snieg.ovh/join`, 1920x1080, `webpage_control_level=5` (Full access), `reroute_audio=true` (Control audio via OBS), `shutdown=false`, `restart_when_active=false`, monitoring wyłączony. Kolekcja **nie ma** globalnych źródeł Desktop Audio / mikrofonu (dźwięk tylko z Kamery; zgodnie z §2.6 research: bez podwójnej muzyki).
+- **Nowa kolekcja scen „Foundry Kamera”** (`basic\scenes\Foundry_Kamera.json`): scena „Foundry Kamera” z jednym źródłem Browser „Foundry Kamera (Browser)”: URL `https://twoj-serwer.example/join`, 1920x1080, `webpage_control_level=5` (Full access), `reroute_audio=true` (Control audio via OBS), `shutdown=false`, `restart_when_active=false`, monitoring wyłączony. Kolekcja **nie ma** globalnych źródeł Desktop Audio / mikrofonu (dźwięk tylko z Kamery; zgodnie z §2.6 research: bez podwójnej muzyki).
 - **Serwer WebSocket włączony**: `plugin_config\obs-websocket\config.json` `server_enabled=true`, port 4455, uwierzytelnianie włączone, **istniejące hasło zachowane** (16 znaków). To ustawienie globalne OBS (działa w każdym profilu). Uwaga: OBS 32 czyta ustawienia websocket z tego `config.json`; stara sekcja `[OBSWebSocket]` w `user.ini` (z `ServerEnabled=false`) jest nieużywana i została bez zmian - serwer i tak wstał.
 - Profile „Gry”, „RPG” i kolekcje „RPG”, „Stream gier”, „Bez tytułu”: **bajt w bajt jak w kopii** (MD5). `global.ini` i `user.ini` też identyczne z kopią po teście (ostatnio używane: profil RPG, kolekcja RPG; OBS przy zamknięciu przepisał `user.ini` - klucze `[Basic]` i `DockState` przywrócone z kopii).
 
@@ -113,7 +113,7 @@ OBS uruchomiony z `--profile "Foundry Kamera" --collection "Foundry Kamera" --di
 | Websocket na `127.0.0.1:4455` z hasłem | **[Z] działa.** `Identified`, `GetVersion`: OBS 32.0.1, websocket 5.6.3, `CreateRecordChapter` dostępne. Bez hasła i ze złym hasłem: odmowa (`auth`). |
 | Ustawienia wczytane z plików | **[Z]** `GetInputSettings`, `GetVideoSettings` (1920x1080 @ 30), `GetRecordDirectory`, `GetProfileParameter` (`hybrid_mp4`, `nvenc_hevc`) zgodne z §5.1. |
 | §4.3 `window.obsstudio` i `getControlLevel()` | **[Z]** w Browser Source: `typeof window.obsstudio = "object"`, `pluginVersion 2.26.2`, **`getControlLevel()` = 5**; `getStatus()` zwraca `{recording, recordingPaused, replaybuffer, streaming, virtualcam}` (pole `recordingPaused` - tak, jak czyta `obs-link.mjs`); są `startRecording/stopRecording/pauseRecording/unpauseRecording`, `setCurrentScene`. |
-| §4.2 Strona w Browser Source otwiera `ws://127.0.0.1:4455` | **[Z] dla strony z `http://127.0.0.1`:** połączenie otwarte, przyszedł `Hello` (op 0, 5.6.3, wymagane uwierzytelnienie), bez żadnego okna. **[N] dla `https://foundry.snieg.ovh`** (nie dało się wstawić strony testowej na zdalny host bez Foundry). Wniosek pośredni: CEF tu to Chromium 127, a LNA dla WebSocketów weszło w Chrome 147; `navigator.permissions.query({name:"loopback-network"})` i `"local-network-access"` rzucają TypeError (nazwy nieznane), więc LNA w tym CEF nie istnieje. Pytanie wraca przy aktualizacji do OBS 33 (CEF 150). |
+| §4.2 Strona w Browser Source otwiera `ws://127.0.0.1:4455` | **[Z] dla strony z `http://127.0.0.1`:** połączenie otwarte, przyszedł `Hello` (op 0, 5.6.3, wymagane uwierzytelnienie), bez żadnego okna. **[N] dla `https://twoj-serwer.example`** (nie dało się wstawić strony testowej na zdalny host bez Foundry). Wniosek pośredni: CEF tu to Chromium 127, a LNA dla WebSocketów weszło w Chrome 147; `navigator.permissions.query({name:"loopback-network"})` i `"local-network-access"` rzucają TypeError (nazwy nieznane), więc LNA w tym CEF nie istnieje. Pytanie wraca przy aktualizacji do OBS 33 (CEF 150). |
 | §4.4 Rozdziały Hybrid MP4 | **[Z]** nagranie 10 s przez websocket (`StartRecord`, 2 x `CreateRecordChapter`, `StopRecord`): plik `D:/NAGRANIA/Foundry Kamera tests/2026-12-01 01-00-43.mp4` (257 kB, 10,4 s, HEVC 1920x1080 30 fps, AAC, ścieżka „OBS Chapter Handler”). `ffmpeg -i` (ffmpeg 7.1; **ffprobe brak** na tym PC) pokazuje rozdziały: „Początek” 0-2,4 s (OBS dodaje go sam przy pierwszym rozdziale), „Test rozdział 1” 2,4-6,4 s, „Test chapter 2” 6,4-10,4 s. Polskie znaki zachowane. Klatka z 5 s pokazuje stronę testową. Odtwarzacz (VLC itp.) nie sprawdzony. |
 | Zdarzenia | **[Z]** `RecordStateChanged`: STARTING, STARTED (z `outputPath`), STOPPING, STOPPED (z `outputPath`) - `obs-link.mjs` reaguje na STARTED/STOPPED, STARTING/STOPPING pomija. |
 | Statystyki przy teście | **[Z]** 30 fps, 0 klatek pominiętych przy renderowaniu i kodowaniu, OBS ~198 MB RAM (tylko strona testowa, bez Foundry - nic nie mówi o §4.1). |
@@ -121,7 +121,7 @@ OBS uruchomiony z `--profile "Foundry Kamera" --collection "Foundry Kamera" --di
 ### 5.3 Nadal niesprawdzone
 
 1. §4.1 wydajność Kamery (Foundry) w CEF z nagrywaniem NVENC - wymaga Foundry i użytkownika Kamera.
-2. §4.2 dla prawdziwej strony `https://foundry.snieg.ovh` (mixed content `https -> ws://127.0.0.1` i LNA w CEF 127) - bardzo prawdopodobne, że działa (patrz wyżej), ale niezmierzone.
+2. §4.2 dla prawdziwej strony `https://twoj-serwer.example` (mixed content `https -> ws://127.0.0.1` i LNA w CEF 127) - bardzo prawdopodobne, że działa (patrz wyżej), ale niezmierzone.
 3. §4.5 logowanie Kamery przez „Interact” i zapamiętanie sesji.
 4. §4.6 dźwięk gry przez „Control audio via OBS” (na teście cisza).
 5. Rozdziały w odtwarzaczu (tylko ffmpeg).
