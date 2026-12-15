@@ -7,17 +7,27 @@ import { Planner, optionsFor, KIND_W } from "./planner-core.mjs";
 import { ObsLink } from "./obs-link.mjs";
 import { EventLog } from "./eventlog.mjs";
 import { mapTactics, chatKind, parseUuid, soundscapeStarts, voiceEntries, mapPixelVfx, padsFlag } from "./signals-core.mjs";
-import { sceneState, SceneSwitcher, ReplayPlanner, AutoRec } from "./broadcast-core.mjs";
+import { sceneState, SceneSwitcher, ReplayPlanner, AutoRec, LogOutbox } from "./broadcast-core.mjs";
+import { sync } from "./shared/sync/index.mjs";
 
 const TICK_MS = 200, STATUS_MS = 3000, BROADCAST_MS = 500;
 const TH = "moinens-talking-heads", MAPS = "moinen-maps", MPX = "moinens-map-parallax";
-const LS_LOG = `${MODULE_ID}.openLog`, LS_BREAK = `${MODULE_ID}.pausedByBreak`, LS_AUTO = `${MODULE_ID}.autoDisarmed`;
+const LS_LOG = `${MODULE_ID}.openLog`, LS_BREAK = `${MODULE_ID}.pausedByBreak`, LS_AUTO = `${MODULE_ID}.autoDisarmed`, LS_OUTBOX = `${MODULE_ID}.outbox`;
+const RESEND_MS = 20000;
 const BREAK = "moinens-technical-break";
 
 export const planner = new Planner();
 export const log = new EventLog();
 export let link = null;
-
+export const outbox = new LogOutbox({ get: (k) => lsGet(k), set: (k, v) => lsSet(k, v) }, { key: LS_OUTBOX });
+/**
+ * One Kamera user may have several pages (bughunt6 OD-1): two OBS Browser Sources (one per OBS scene), OBS + a Chrome window, a
+ * page left open. Every page films (planner, the GM's visual commands), but only the ACTING page (moinen-sync page election: the
+ * oldest live page) has the OBS DUTY: the OBS link, the event log, the GM's recording commands, the broadcast rules, the status.
+ * The log lives in localStorage, so a page of the same browser profile that takes the duty over continues it.
+ */
+let page = null, duty = false, dutyBusy = null;
+const VISUAL_OPS = new Set(["wide", "follow", "cut", "unpin", "ui", "status"]);
 const hold = { director: 0, show: 0, spectacle: 0, splash: 0, reason: "" };   // (until: Date.now() ms; a lost "end" never holds for good)
 let lastMove = null, lastStatus = "", tickTimer = 0, saveTimer = 0;
 // stage 3: OBS scenes per state, replay buffer saves, automatic start / stop
@@ -40,31 +50,54 @@ const grid = () => canvas?.grid?.size ?? canvas?.dimensions?.size ?? 100;
 
 /* ------------------------------------------------------------------ start */
 
-export async function startCamera() {
+export async function startCamera({ page: pg = null } = {}) {
   planner.configure(optionsFor(S("style"), { grid: grid() }));
-  // a recording that was open before a reload (technical-break unlock, F5, a crash) goes on
-  try { const j = JSON.parse(lsGet(LS_LOG) ?? "null"); if (j && j.endedAt === null) log.restore(j); } catch { /* */ }
-  link = new ObsLink({ mode: S("linkMode") ?? "auto", url: S("wsUrl"), password: S("wsPassword"), onChange: (what) => {
-    if (what === "rec") onRecState();
-    // (a buffer held by a pause whose restart could not happen yet - OBS was gone - comes back with the link / the running recording)
-    if ((what === "ws" || what === "rec") && log.open && !log.paused && log.data.meta.replayHeld) restartHeldReplay();
-    sendStatus();
-  } });
+  page = pg ?? sync(MODULE_ID).page;
   wire();
-  await link.init().catch((e) => console.warn(`${MODULE_ID} | OBS link`, e));
   unlockAudio();
-  await afterReload();
   useMaps();
   useParallax();
-  if (lsGet(LS_AUTO)) auto.armed = false;
   try { thStage = game.settings.get(TH, "stage"); } catch { thStage = null; }
   try { canvas.app?.ticker?.add?.(() => { frameMs.push(canvas.app.ticker.deltaMS); if (frameMs.length > 4) frameMs.shift(); }); } catch { /* no ticker */ }
   tickTimer = setInterval(tick, TICK_MS);
   setInterval(broadcast, BROADCAST_MS);
-  setInterval(() => sendStatus(true), STATUS_MS);
+  setInterval(() => { sendStatus(true); resendLogs(); }, STATUS_MS);
   if (canvas?.ready) onCanvasReady();
-  sendStatus(true);
-  console.log(`${MODULE_ID} | Kamera ready (link ${link.status().mode}, dry=${link.dry})`);
+  page.onChange?.(({ acting }) => { if (acting) takeDuty(); else dropDuty(); });
+  if (await page.acting()) await takeDuty();
+  console.log(`${MODULE_ID} | Kamera ready (${duty ? `OBS duty, link ${link?.status().mode}, dry=${link?.dry}` : "another Kamera page has the OBS duty"})`);
+}
+
+/** This page became the acting Kamera page: the OBS link, the open log (a reload, or a sibling page that went), the auto state. */
+function takeDuty() {
+  if (duty) return dutyBusy ?? Promise.resolve();
+  duty = true;
+  dutyBusy = (async () => {
+    // a recording that was open before a reload (technical-break unlock, F5, a crash) or on a closed sibling page goes on
+    try { const j = JSON.parse(lsGet(LS_LOG) ?? "null"); if (j && j.endedAt === null && !log.open) log.restore(j); } catch { /* */ }
+    link = new ObsLink({ mode: S("linkMode") ?? "auto", url: S("wsUrl"), password: S("wsPassword"), onChange: (what) => {
+      if (!duty) return;
+      if (what === "rec") onRecState();
+      // (a buffer held by a pause whose restart could not happen yet - OBS was gone - comes back with the link / the running recording)
+      if ((what === "ws" || what === "rec") && log.open && !log.paused && log.data.meta.replayHeld) restartHeldReplay();
+      sendStatus();
+    } });
+    await link.init().catch((e) => console.warn(`${MODULE_ID} | OBS link`, e));
+    await afterReload();
+    if (lsGet(LS_AUTO)) auto.armed = false;
+    sendStatus(true);
+    resendLogs(true);
+  })().finally(() => { dutyBusy = null; });
+  return dutyBusy;
+}
+/** Another page has the duty now (rare: this page was declared gone): hand the log over through storage, let go of OBS. */
+function dropDuty() {
+  if (!duty) return;
+  saveNow();
+  duty = false;
+  try { link?.close(); } catch { /* */ }
+  link = null;
+  log.reset();
 }
 
 /**
@@ -186,8 +219,9 @@ const combatantToken = (id) => {
 function wire() {
   // GM commands
   game.socket.on(CHANNEL, (msg, sender) => {
-    if (msg?.t !== "cmd" || (msg.to && msg.to !== game.user.id)) return;
+    if ((msg?.t !== "cmd" && msg?.t !== "logSaved") || (msg.to && msg.to !== game.user.id)) return;
     if (!game.users.get(sender)?.isGM) return;
+    if (msg.t === "logSaved") { outbox.ack(msg.id); return; }
     local(msg.op, msg.args ?? {}).catch((e) => console.warn(`${MODULE_ID} | ${msg.op}`, e));
   });
 
@@ -341,6 +375,8 @@ function wire() {
   Hooks.on("updateSetting", (setting) => { if (setting.key === `${BREAK}.active`) onBreak(!!setting.value); });
 
   window.addEventListener("beforeunload", () => saveNow());
+  // a GM page came online: the logs nobody has saved yet go to it at once
+  Hooks.on("userConnected", (u, on) => { if (on && u?.isGM) resendLogs(true); });
 }
 
 function speakEntry(entry, weight) {
@@ -424,7 +460,7 @@ const playersOnline = () => game.users.filter((u) => u.active && !u.isGM && !isC
 /** Every BROADCAST_MS: the OBS scene for the state, a due replay save, the automatic start / stop. */
 let bcBusy = false;
 async function broadcast() {
-  if (bcBusy) return;                       // (a slow OBS answer: the next round waits for this one)
+  if (bcBusy || !duty || !link) return;                       // (a slow OBS answer: the next round waits for this one)
   bcBusy = true;
   try {
     // automatic recording
@@ -575,7 +611,7 @@ async function restartHeldReplay() {
 const brief = (r) => ({ ok: !!r?.ok, via: r?.via ?? null, ...(r?.why ? { why: r.why } : {}) });
 function add(kind, data) { if (!log.open) return; log.add(kind, data); saveSoon(); }
 function saveSoon() { if (!saveTimer) saveTimer = setTimeout(saveNow, 1500); }
-function saveNow() { clearTimeout(saveTimer); saveTimer = 0; lsSet(LS_LOG, log.open ? JSON.stringify(log.toJSON()) : null); }
+export function saveNow() { clearTimeout(saveTimer); saveTimer = 0; if (duty) lsSet(LS_LOG, log.open ? JSON.stringify(log.toJSON()) : null); }
 
 /** A chapter (in the log always, in OBS when it can). `minGap` ms: the same name again within it is skipped (a splash per blow, a
  *  soundscape toggled back and forth must not flood the chapter list). */
@@ -596,6 +632,13 @@ function onRecState() {
 /** Commands (from the GM over the socket, or local API calls on the Kamera). */
 export async function local(op, args = {}) {
   const t = now();
+  if (!VISUAL_OPS.has(op)) {
+    if (!duty) {                                               // (a sibling Kamera page has the OBS duty: it runs this one)
+      if (!(await page?.acting?.())) return false;
+      await takeDuty();
+    } else if (dutyBusy) await dutyBusy;
+    if (!link) return false;
+  }
   switch (op) {
     case "start": {
       if (log.open) return sendStatus(true);
@@ -621,7 +664,8 @@ export async function local(op, args = {}) {
       lsSet(LS_BREAK, null); delete log.data.meta.replayHeld;     // (stopped during a pause: the buffer is not restarted for nothing)
       const r = await link.stop();
       const json = log.end(Date.now(), { path: r?.data?.outputPath ?? link.status().rec.path ?? null, obs: brief(r) });
-      saveNow(); sendLog(json, true); break;
+      outbox.put(json);                    // (kept until a GM page confirms the upload: OD-2)
+      saveNow(); sendLog(json, true); lastResend = Date.now(); break;
     }
     // (the GM's Pause / Resume also stop / restart the replay buffer, as the break does: no OBS warning - D248, for the owner to confirm)
     case "pause": await pauseRec("gm"); break;
@@ -657,6 +701,17 @@ function sendLog(json, final) {
   if (!json) return;
   game.socket.emit(CHANNEL, { t: "log", json, final });
 }
+/** The final logs no GM page has confirmed yet: sent again (at most every RESEND_MS, `now` = at once) while a GM is online. */
+let lastResend = 0;
+export function resendLogs(force = false) {
+  if (!duty) return 0;
+  const list = outbox.pending();
+  if (!list.length || !game.users.activeGM) return 0;
+  if (!force && Date.now() - lastResend < RESEND_MS) return 0;
+  lastResend = Date.now();
+  for (const j of list) sendLog(j, true);
+  return list.length;
+}
 
 export function statusNow() {
   const ls = link?.status();
@@ -671,6 +726,7 @@ export function statusNow() {
   };
 }
 function sendStatus(force = false) {
+  if (!duty) return;                       // (only the acting Kamera page reports: the GM panel shows one recording)
   const st = statusNow();
   const sig = JSON.stringify({ ...st, at: 0, log: st.log ? { ...st.log, recMs: Math.floor((st.log.recMs ?? 0) / 5000) } : null });
   if (!force && sig === lastStatus) return;

@@ -4,6 +4,7 @@
  */
 import { MODULE_ID, CHANNEL, S, T, cameraUserId, isCameraUser } from "./shared.mjs";
 import { EventLog } from "./eventlog.mjs";
+import { sync } from "./shared/sync/index.mjs";
 
 let status = null, statusAt = 0, panel = null;
 const saved = [];                           // the logs saved this session: { name, path }
@@ -12,12 +13,13 @@ export const cameraStatus = () => (status ? { ...status, fresh: Date.now() - sta
 export function noteSent(op) { if (panel?.rendered) panel.render(); }
 
 export function startGm() {
+  sync(MODULE_ID);                          // (the page election starts now, not at the first log)
   game.socket.on(CHANNEL, (msg, sender) => {
     if (!msg || (msg.t !== "status" && msg.t !== "log")) return;
     const from = game.users.get(sender);
     if (!from || !isCameraUser(from) || from.isGM) return;       // only the Kamera reports
     if (msg.t === "status") { status = msg.st; statusAt = Date.now(); if (panel?.rendered && !panel.element?.contains(document.activeElement)) panel.render(); Hooks.callAll(`${MODULE_ID}.status`, cameraStatus()); }
-    else if (msg.t === "log") onLog(msg.json, !!msg.final);
+    else if (msg.t === "log") onLog(msg.json, !!msg.final, sender);
   });
   // the recording time ticks without a full render (a re-render would close an open <select>)
   setInterval(() => {
@@ -27,8 +29,10 @@ export function startGm() {
 }
 
 const saverGm = () => game.users.filter((u) => u.isGM && u.active).sort((a, b) => a.id.localeCompare(b.id))[0]?.id === game.user.id;
-async function onLog(json, final) {
+async function onLog(json, final, sender) {
   if (!json?.id || !saverGm()) return;
+  // (one page of the saving GM uploads: two tabs of one GM both passed saverGm() - bughunt6 OD-3)
+  if (!(await sync(MODULE_ID).page.acting())) return;
   const FP = foundry.applications.apps.FilePicker.implementation;
   const folder = String(S("logFolder") || "obs-director-logs").replace(/^\/+|\/+$/g, "");
   try { await FP.createDirectory("data", folder, {}); } catch { /* exists */ }
@@ -37,8 +41,12 @@ async function onLog(json, final) {
   try {
     const r = await FP.upload("data", folder, file, {}, { notify: false });
     const path = r?.path ?? `${folder}/${name}`;
-    saved.unshift({ name, path, final }); saved.length = Math.min(saved.length, 8);
-    if (final) ui.notifications?.info(T("Gm.logSaved", { path }));
+    if (!saved.some((x) => x.name === name && x.final && final)) {      // (a final log sent again before our confirmation arrived)
+      saved.unshift({ name, path, final }); saved.length = Math.min(saved.length, 8);
+      if (final) ui.notifications?.info(T("Gm.logSaved", { path }));
+    }
+    // the Kamera keeps a final log until a GM page confirms it (bughunt6 OD-2)
+    if (final) game.socket.emit(CHANNEL, { t: "logSaved", id: json.id, to: sender });
   } catch (e) { console.warn(`${MODULE_ID} | log upload`, e); ui.notifications?.warn(T("Gm.logFailed")); }
   if (panel?.rendered) panel.render();
 }

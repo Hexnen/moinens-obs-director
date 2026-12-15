@@ -77,6 +77,32 @@ export class ReplayPlanner {
   cancel() { const had = this.due !== null; this.due = null; this.why = []; return had; }
 }
 
+/**
+ * 4. The finished logs not yet saved by a GM page (bughunt6 OD-2): the Kamera keeps each final log until a GM page confirms its upload
+ * (socket "logSaved"), and sends it again while one is online. Without it a log sent while no GM page was online (an automatic stop
+ * after the table emptied, a GM reload, a failed upload) was lost for good. `store` = { get(key) -> string|null, set(key, string|null) }.
+ */
+export class LogOutbox {
+  constructor(store, { key = "obsd.outbox", max = 5 } = {}) { this.store = store; this.key = key; this.max = max; }
+  pending() { try { const a = JSON.parse(this.store.get(this.key) ?? "[]"); return Array.isArray(a) ? a.filter((j) => j?.id) : []; } catch { return []; } }
+  #write(list) { try { this.store.set(this.key, list.length ? JSON.stringify(list) : null); } catch { /* storage full or blocked */ } }
+  /** Keep a final log (the same id replaces the older copy; the oldest go beyond `max`). */
+  put(json) {
+    if (!json?.id) return false;
+    const list = this.pending().filter((j) => j.id !== json.id);
+    list.push(json);
+    this.#write(list.slice(-this.max));
+    return true;
+  }
+  /** A GM page saved it: drop it. -> whether it was there. */
+  ack(id) {
+    const list = this.pending(), rest = list.filter((j) => j.id !== id);
+    if (rest.length === list.length) return false;
+    this.#write(rest);
+    return true;
+  }
+}
+
 export class AutoRec {
   constructor({ emptyMs = 180000 } = {}) { this.emptyMs = emptyMs; this.armed = true; this.emptySince = null; this.auto = false; }
   /** A manual stop (or a start by hand): the automatic start stays off until the table empties. */
