@@ -264,7 +264,7 @@ function wire() {
 
   // chat: rolls / skill checks / in-character lines (the Kamera only receives what a player may see: whispers to others never arrive)
   Hooks.on("createChatMessage", (msg) => {
-    if (!msg.visible) return;
+    if (!msg.isContentVisible) return;    // (`visible` is true for a private roll shown to players as "???": its total and roller stay out)
     const sp = msg.speaker ?? {};
     let tok = sp.token && (!sp.scene || sp.scene === canvas.scene?.id) ? sp.token : null;
     if (tok && !canvas.tokens.get(tok)) tok = null;
@@ -291,7 +291,7 @@ function wire() {
     const [x0, y0, x1, y1] = doc.c, x = (x0 + x1) / 2, y = (y0 + y1) / 2;
     if (visibleAt(x, y)) sig({ kind: "door", x, y, weight: 0.9 });
   });
-  Hooks.on("createNote", (doc) => { if (doc.parent?.id === canvas.scene?.id && visibleAt(doc.x, doc.y)) sig({ kind: "note", x: doc.x, y: doc.y }); });
+  Hooks.on("createNote", (doc) => { if (doc.parent?.id === canvas.scene?.id && doc.object?.isVisible !== false && visibleAt(doc.x, doc.y)) sig({ kind: "note", x: doc.x, y: doc.y }); });
 
   // moinen-maps director: a take-over owns the screen (the planner holds); the place becomes a subject for after it
   Hooks.on("moinenMapsDirector", (kind, data) => {
@@ -420,6 +420,12 @@ function onCombat(combat) {
   planner.setCombat({ turnToken: hidden ? null : tok, nextToken: nextCombatantToken(combat), round: combat.round }, now());
   if (tok && tok !== combatSeen.turn) { combatSeen.turn = tok; if (!hidden) sig({ kind: "turn", tokens: [tok], weight: 0.9 }); }
 }
+/** A started fight of the scene on screen (after a scene switch the old scene's fight goes on in the tracker, not in the picture). */
+function fightOnScreen() {
+  if (!combatSeen.started) return false;
+  const scene = game.combats?.get(combatSeen.id)?.scene;
+  return !scene || scene.id === canvas.scene?.id;
+}
 /** The token of the next combatant in the turn order that the Kamera may see (not hidden, not defeated), or null. */
 function nextCombatantToken(combat) {
   const turns = combat.turns ?? [], n = turns.length;
@@ -475,7 +481,7 @@ async function broadcast() {
     const disarmed = !auto.armed && !auto.auto ? "1" : null;
     if (disarmed !== lsGet(LS_AUTO)) lsSet(LS_AUTO, disarmed);
     // the OBS scene
-    const st = sceneState({ breakOn: breakActive(), spectacle: hold.spectacle > Date.now(), show: hold.show > Date.now(), reveal: !!bc.reveal, combat: !!combatSeen.started });
+    const st = sceneState({ breakOn: breakActive(), spectacle: hold.spectacle > Date.now(), show: hold.show > Date.now(), reveal: !!bc.reveal, combat: fightOnScreen() });
     if (st !== bc.state) { bc.state = st; if (log.open) add("state", { state: st }); }
     if (S("obsScenes") && link?.status().can.scene) {
       const names = { explore: S("sceneExplore"), combat: S("sceneCombat"), break: S("sceneBreak"), spectacle: S("sceneSpectacle"), reveal: S("sceneReveal") };
