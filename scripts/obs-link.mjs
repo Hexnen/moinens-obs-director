@@ -81,7 +81,7 @@ export class ObsLink {
     this.ws?.close();
     const ws = this.ws = new ObsWs({ url: this.url, password: this.#password, WebSocketImpl: this.WS, subtle: this.subtle, timeout: this.timeout,
       onEvent: (type, data) => this.#onWsEvent(type, data),
-      onState: (state) => { this.#changed("ws"); if (state === "closed" && this.ws === ws && !this.closed) this.#retry(); } });
+      onState: (state, error) => { this.#changed("ws"); if (state === "closed" && error !== "auth" && this.ws === ws && !this.closed) this.#retry(); } });
     try {
       await ws.connect();
       this.wsTry = 0;

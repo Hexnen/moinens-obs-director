@@ -175,3 +175,13 @@ test("stage 3: the replay buffer state is read at connect; obsstudio level 3 sav
   assert.equal((await l2.setScene("Walka")).ok, false, "level 2 cannot switch");
   l2.close();
 });
+
+test("ObsLink: a password OBS asks for and we do not have is not retried in a loop", async () => {
+  const m = await startMockObs({ port: 0, password: PW });
+  let tries = 0;
+  class Counting extends WebSocket { constructor(u) { super(u); tries++; } }
+  const link = new ObsLink({ win: {}, url: m.url, password: "", retryMs: 30, WebSocketImpl: Counting }); await link.init();
+  await new Promise((r) => setTimeout(r, 400));
+  assert.equal(tries, 1);
+  link.close(); await m.close();
+});

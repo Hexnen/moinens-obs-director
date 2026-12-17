@@ -296,7 +296,7 @@ export class Planner {
     }
     let party = [...this.tokens.values()].filter((t) => t.party && t.visible).map((t) => t.id);
     if (!party.length) party = [...this.tokens.values()].filter((t) => t.visible).map((t) => t.id);
-    const quiet = now - (this.lastActivity ?? now) > this.o.silence;
+    const quiet = this.override?.key !== "party" && now - (this.lastActivity ?? now) > this.o.silence;   // (a GM "wide" pin is the party, also on a quiet table)
     if (party.length) out.push({ key: quiet ? "idle" : "party", kind: quiet ? "idle" : "party", baseline: true, base: quiet ? this.o.baseIdle : this.o.baseParty, tokens: party, t: now, n: 1, weight: 1 });
     return out;
   }

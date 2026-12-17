@@ -74,7 +74,11 @@ function takeDuty() {
   duty = true;
   dutyBusy = (async () => {
     // a recording that was open before a reload (technical-break unlock, F5, a crash) or on a closed sibling page goes on
-    try { const j = JSON.parse(lsGet(LS_LOG) ?? "null"); if (j && j.endedAt === null && !log.open) log.restore(j); } catch { /* */ }
+    try {
+      const j = JSON.parse(lsGet(LS_LOG) ?? "null");
+      // (an automatic recording stays automatic: it still stops by itself when the table empties)
+      if (j && j.endedAt === null && !log.open && log.restore(j) && j.meta?.auto) { auto.auto = true; auto.armed = false; }
+    } catch { /* */ }
     link = new ObsLink({ mode: S("linkMode") ?? "auto", url: S("wsUrl"), password: S("wsPassword"), onChange: (what) => {
       if (!duty) return;
       if (what === "rec") onRecState();

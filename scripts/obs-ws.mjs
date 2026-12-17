@@ -51,7 +51,7 @@ export class ObsWs {
         for (const [, p] of this.pending) p.reject(Object.assign(new Error("obs-websocket closed"), { code: "closed" }));
         this.pending.clear();
         if (!done) fail(ev?.code === 4009 ? "auth" : "closed", `obs-websocket closed (${ev?.code ?? "?"})`);
-        else if (this.ws === ws) { this.ws = null; this.#set("closed", ev?.code === 4009 ? "auth" : null); }
+        else if (this.ws === ws) { this.ws = null; this.#set("closed", ev?.code === 4009 || this.error === "auth" ? "auth" : null); }   // (a refusal of our own keeps its reason)
       };
       ws.onmessage = async (m) => {
         let msg; try { msg = JSON.parse(typeof m.data === "string" ? m.data : new TextDecoder().decode(m.data)); } catch { return; }

@@ -148,3 +148,13 @@ test("LogOutbox: survives a reload (storage), caps its size, ignores logs withou
   assert.equal(ob.ack("r3"), true); assert.equal(ob.ack("nope"), false);
   assert.deepEqual(ob.pending().map((j) => j.id), ["r2", "r4"]);
 });
+
+test("an automatic recording stays automatic after a reload of the Kamera (it still stops when the table empties)", async () => {
+  const w = world();
+  localStorage.setItem("moinens-obs-director.openLog", JSON.stringify({ v: 1, id: "rec-a", startedAt: 1, endedAt: null, pausedAt: null, pausedMs: 0, pauses: [], meta: { auto: true }, chapters: [], entries: [], dropped: 0 }));
+  const a = await openPage(w, fakePage(true));
+  await sleep(20);
+  assert.equal(a.cam.log.open, true);
+  assert.equal(a.cam.debug().auto.auto, true);
+  assert.equal(a.cam.debug().auto.armed, false);
+});

@@ -289,3 +289,11 @@ test("focusSubject: a baseline shot (the party, wide) is a subject too", () => {
   assert.equal(s.key, "party"); assert.deepEqual(s.tokens.sort(), ["a", "b", "c"]);
   assert.equal(s.x, 1500); assert.equal(s.y, 1050);
 });
+
+test("GM wide pin works on a quiet table (the party baseline is the idle drift by then)", () => {
+  const p = table(), v = V(9000, 6000, 1.2);
+  run(p, v, 0, DEFAULTS.silence + 2000);
+  assert.equal(p.cur.key, "idle");
+  p.pinWide(30000, 4000); run(p, v, 30000, 30400);
+  assert.equal(p.cur.type, "wide");
+});
