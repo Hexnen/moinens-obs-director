@@ -39,6 +39,7 @@ const chapterAt = new Map();               // chapter name -> Date.now() of its 
 let thStage = null;                        // talking-heads stage state (entries by id) for the `.voice` ids
 const frameMs = [];                        // the last frame times (ms) on this client: the camera moves on steady frames (research 4.5)
 const lastPos = new Map();                 // token id -> { x, y } (scene px, document) for move distances
+const openDoors = new Set();               // ids of the doors standing open on the viewed scene
 let combatSeen = { id: null, round: 0, turn: null, started: false };
 
 const now = () => performance.now();
@@ -288,6 +289,10 @@ function wire() {
   // doors and map notes
   Hooks.on("updateWall", (doc, ch) => {
     if (!("ds" in ch) || !doc.door || doc.parent?.id !== canvas.scene?.id) return;
+    // only a door that opens or closes is something to see: locking a closed one (a secret one above all) stays off the recording
+    const open = doc.ds === CONST.WALL_DOOR_STATES.OPEN, was = openDoors.has(doc.id);
+    if (open) openDoors.add(doc.id); else openDoors.delete(doc.id);
+    if (open === was) return;
     const [x0, y0, x1, y1] = doc.c, x = (x0 + x1) / 2, y = (y0 + y1) / 2;
     if (visibleAt(x, y)) sig({ kind: "door", x, y, weight: 0.9 });
   });
@@ -398,6 +403,8 @@ function onCanvasReady() {
   const r = canvas.dimensions?.sceneRect;
   planner.configure({ grid: grid(), bounds: r ? { x0: r.x, y0: r.y, x1: r.x + r.width, y1: r.y + r.height } : null });
   lastPos.clear();
+  openDoors.clear();
+  for (const w of canvas.scene?.walls ?? []) if (w.door && w.ds === CONST.WALL_DOOR_STATES.OPEN) openDoors.add(w.id);
   for (const t of canvas.tokens.placeables) lastPos.set(t.id, { x: t.document.x, y: t.document.y });
   planner.setTokens(tokensModel());
   const d = r;
@@ -562,7 +569,7 @@ function breakActive() {
 async function onBreak(on) {
   if (!S("pauseOnBreak") || !log.open) { if (log.open) add("break", { on }); return; }
   if (on) {
-    if (log.paused) return;
+    if (pausedSoon()) return;
     lsSet(LS_BREAK, "1");
     chapter(T("Ch.break"));                // (sent before the pause requests, so OBS gets it while the recording still runs)
     await pauseRec("break");
@@ -582,7 +589,19 @@ async function onBreak(on) {
  * (the buffer's content is lost with the stop). Only the technical break and the GM's Pause / Resume call these; the game pause
  * (Space) does not touch the recording at all (D246).
  */
-async function pauseRec(why) {
+// Pause and resume take a while in OBS: one at a time, so a resume (the break ends) asked while a pause is still on its way
+// undoes it instead of finding nothing to resume. `pausedSoon` = the state once everything asked for is done.
+let recChain = Promise.resolve(), recWant = null;
+const pausedSoon = () => recWant ?? log.paused;
+function recStep(want, step) {
+  recWant = want;
+  const done = recChain.then(step);
+  const tail = recChain = done.catch(() => {}).then(() => { if (recChain === tail) recWant = null; });
+  return done;
+}
+const pauseRec = (why) => recStep(true, () => doPause(why));
+const resumeRec = (why) => recStep(false, () => doResume(why));
+async function doPause(why) {
   if (!log.open || log.paused) return false;
   replays.cancel();
   const r = await link.pauseQuiet();
@@ -591,7 +610,7 @@ async function pauseRec(why) {
   saveNow(); sendStatus();
   return true;
 }
-async function resumeRec(why) {
+async function doResume(why) {
   if (!log.paused) return false;
   const held = !!log.data.meta.replayHeld;
   const r = await link.resumeQuiet();
@@ -679,8 +698,8 @@ export async function local(op, args = {}) {
     }
     // (the GM's Pause / Resume also stop / restart the replay buffer, as the break does: no OBS warning - D248, for the owner to confirm)
     case "pause": await pauseRec("gm"); break;
-    case "resume": { if (!log.paused) break; lsSet(LS_BREAK, null); await resumeRec("gm"); break; }
-    case "pauseToggle": return local(log.paused ? "resume" : "pause", args);
+    case "resume": { if (!pausedSoon()) break; lsSet(LS_BREAK, null); await resumeRec("gm"); break; }
+    case "pauseToggle": return local(pausedSoon() ? "resume" : "pause", args);
     case "chapter": await chapter(args.name || T("Ch.manual")); break;
     case "replay": {                       // save the replay buffer now (a GM's tile)
       const r = await link.saveReplay();

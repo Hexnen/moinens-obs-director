@@ -297,3 +297,14 @@ test("GM wide pin works on a quiet table (the party baseline is the idle drift b
   p.pinWide(30000, 4000); run(p, v, 30000, 30400);
   assert.equal(p.cur.type, "wide");
 });
+
+test("Cut on a quiet table still goes to the last event, after it has faded from the subjects", () => {
+  const p = new Planner();
+  p.setTokens([{ id: "a", x: 0, y: 0, w: 100, h: 100, visible: true, party: true }]);
+  p.note({ kind: "door", x: 3000, y: 3000, weight: 0.9 }, 0);
+  p.prune(120000);
+  assert.equal(p.subjects.size, 0);
+  p.pinLast(120000);
+  const top = p.ranked(120000, null)[0].s;
+  assert.deepEqual(top.place, { x0: 3000, y0: 3000, x1: 3000, y1: 3000 });
+});

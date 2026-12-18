@@ -188,14 +188,20 @@ export class Planner {
   }
   /** GM "cut to the last event": pin the most recent event subject for `ms`. */
   pinLast(now, ms = 8000) {
-    const s = [...this.subjects.values()].filter((x) => !x.pinned).sort((a, b) => b.t - a.t)[0];
+    let s = [...this.subjects.values()].filter((x) => !x.pinned).sort((a, b) => b.t - a.t)[0];
+    // on a quiet table the last event has already faded out of the subjects: bring it back for the length of the pin
+    if (this.last && (!s || this.last.t > s.t)) {
+      s = { ...this.last, key: "pin:last", t: now, pinned: true };
+      if (!this.boxOf(s)) return false;
+      this.subjects.set(s.key, s);
+    }
     if (!s) return false;
     this.override = { key: s.key, until: now + ms, type: this.typeOf({ ...s, key: "" }) };
     return true;
   }
   unpin() { this.override = null; }
   /** A new scene: forget every subject (their tokens are gone) and the shot. */
-  resetScene() { this.subjects.clear(); this.tokens.clear(); this.cur = null; this.shown.clear(); this.override = null; this.smooth = null; this.combat = null; this.held = null; }
+  resetScene() { this.subjects.clear(); this.tokens.clear(); this.cur = null; this.shown.clear(); this.override = null; this.smooth = null; this.combat = null; this.held = null; this.last = null; }
 
   /**
    * A signal. sig = { kind, tokens?: [ids], x?, y?, box?, weight? 0..1, dist? (squares, moves), at? (ms: a cued moment), vis? 0..1, key?, caption? }.
@@ -215,6 +221,7 @@ export class Planner {
     const place = sig.box ?? (isNum(sig.x) && isNum(sig.y) ? { x0: sig.x, y0: sig.y, x1: sig.x, y1: sig.y } : null);
     if (!tokens.length && !place) return null;
     this.lastActivity = now;
+    this.last = { kind, weight, tokens, place, t, n: 1 };            // (for the GM's Cut, after the subject itself has faded)
 
     // moves of different tokens close in time and place -> one group subject
     if (kind === "move" && tokens.length) {
