@@ -231,6 +231,9 @@ function wire() {
   });
 
   Hooks.on("canvasReady", onCanvasReady);
+  // leaving a scene: moinen-maps drops its destruction show and director shot there without an "end" (a redraw of the same scene says
+  // "start" again after canvasReady)
+  Hooks.on("canvasTearDown", () => { hold.show = hold.director = hold.splash = 0; });
 
   // token movement (who moved, how far) -> move / group / near signals; a token revealed -> a custom signal
   Hooks.on("updateToken", (doc, ch) => {

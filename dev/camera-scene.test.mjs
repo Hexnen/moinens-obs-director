@@ -88,3 +88,14 @@ test("a resume asked while the pause is still on its way wins (the break ends at
   assert.equal(cam.log.paused, false, "break on and off");
   assert.deepEqual(cam.log.data.entries.filter((e) => e.kind === "pause" || e.kind === "resume").map((e) => e.kind), ["pause", "resume", "pause", "resume"]);
 });
+
+test("leaving the scene mid destruction show: maps says no 'end', the show must not hold the picture or the camera", async () => {
+  canvas.scene = scenes.b; game.combat = null; fire("canvasReady");
+  fire("moinenMapsCinematic", "start", {});
+  await sleep(600);
+  assert.equal(cam.debug().bc.state, "spectacle");
+  fire("canvasTearDown", canvas);      // (moinen-maps drops its show here: stopRun(false), no "end" hook)
+  canvas.scene = scenes.a; game.combat = combat; fire("canvasReady");
+  await sleep(600);
+  assert.equal(cam.debug().bc.state, "combat");
+});
